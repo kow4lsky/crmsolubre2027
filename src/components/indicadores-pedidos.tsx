@@ -1,11 +1,12 @@
 "use client";
 
-import { AlertTriangle, ChevronRight, Clock, PackageCheck, Truck, UserRoundCheck } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, PackageCheck, Truck, UserRoundCheck, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { CuadroDeContacto } from "@/components/contacto-pedido";
 import { EstadoUnico } from "@/components/pedidos-ui";
 import { Modal } from "@/components/ui";
-import type { Pedido } from "@/lib/pedidos";
+import { pideContacto, saldoPendiente, soles, type Pedido } from "@/lib/pedidos";
 import { getSupabaseBrowser } from "@/lib/supabase/browser";
 
 type Indicadores = {
@@ -13,7 +14,9 @@ type Indicadores = {
   gestionados: { ids: string[]; creados: string[]; programados: string[]; modificados: string[] };
   entregados: string[];
   confirmados: { ids: string[]; atrasados: string[] };
-  provincia: { transito: string[]; destino: string[] };
+  provincia: { transito: string[]; destino: string[]; sin_contacto?: string[] };
+  /** Sólo para el administrador y el encargado. */
+  cobrar?: Record<"transito" | "oficina" | "lima", { ids: string[]; monto: number }> | null;
 };
 
 type Lista = { titulo: string; ids: string[] };
@@ -23,6 +26,7 @@ const TONOS = {
   emerald: { borde: "before:bg-emerald-500", icono: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" },
   amber: { borde: "before:bg-amber-500", icono: "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300" },
   violet: { borde: "before:bg-violet-500", icono: "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
+  rose: { borde: "before:bg-rose-500", icono: "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300" },
 } as const;
 
 /**
@@ -58,10 +62,13 @@ export function IndicadoresPedidos({
   if (!datos) return null;
   const quien = datos.general ? "del equipo" : "tuyos";
   const abrir = (titulo: string, ids: string[]) => ids.length && setLista({ titulo, ids });
+  const sinContacto = datos.provincia.sin_contacto ?? [];
+  const cobrar = datos.cobrar;
+  const totalCobrar = cobrar ? cobrar.transito.monto + cobrar.oficina.monto + cobrar.lima.monto : 0;
 
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className={`grid gap-3 sm:grid-cols-2 ${cobrar ? "lg:grid-cols-3 2xl:grid-cols-5" : "xl:grid-cols-4"}`}>
         <Tarjeta
           tono="sky"
           icono={<UserRoundCheck className="size-5" />}
@@ -112,7 +119,28 @@ export function IndicadoresPedidos({
             { texto: "En destino", ids: datos.provincia.destino },
           ]}
           onParte={(texto, ids) => abrir(`Provincia: ${texto.toLowerCase()}`, ids)}
+          alerta={
+            sinContacto.length
+              ? { texto: `${sinContacto.length} sin contacto hace 4+ días`, onClick: () => abrir("Provincia sin contacto hace 4+ días", sinContacto) }
+              : undefined
+          }
         />
+        {cobrar && (
+          <Tarjeta
+            tono="rose"
+            icono={<Wallet className="size-5" />}
+            titulo="Por cobrar"
+            numero={soles(totalCobrar)}
+            detalle="Saldo (monto − adelanto) de lo que salió y no se entrega"
+            onClick={() => abrir("Por cobrar", [...cobrar.transito.ids, ...cobrar.oficina.ids, ...cobrar.lima.ids])}
+            partes={[
+              { texto: "Prov. tránsito", ids: cobrar.transito.ids, valor: soles(cobrar.transito.monto) },
+              { texto: "Prov. oficina", ids: cobrar.oficina.ids, valor: soles(cobrar.oficina.monto) },
+              { texto: "Lima en ruta", ids: cobrar.lima.ids, valor: soles(cobrar.lima.monto) },
+            ]}
+            onParte={(texto, ids) => abrir(`Por cobrar: ${texto.toLowerCase()}`, ids)}
+          />
+        )}
       </div>
 
       {lista && (
@@ -143,10 +171,10 @@ function Tarjeta({
   tono: keyof typeof TONOS;
   icono: React.ReactNode;
   titulo: string;
-  numero: number;
+  numero: number | string;
   detalle: string;
   onClick: () => void;
-  partes?: { texto: string; ids: string[] }[];
+  partes?: { texto: string; ids: string[]; valor?: string }[];
   onParte?: (texto: string, ids: string[]) => void;
   alerta?: { texto: string; onClick: () => void };
 }) {
@@ -160,7 +188,7 @@ function Tarjeta({
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] font-semibold uppercase tracking-wide text-neutral-500">{titulo}</span>
           <span className="mt-0.5 flex items-baseline gap-1">
-            <span className="text-3xl font-semibold tabular-nums">{numero}</span>
+            <span className={`${typeof numero === "string" ? "text-2xl" : "text-3xl"} font-semibold tabular-nums`}>{numero}</span>
             <ChevronRight className="size-4 text-neutral-300 transition-transform group-hover:translate-x-0.5" />
           </span>
           <span className="block text-xs text-neutral-500">{detalle}</span>
@@ -176,7 +204,7 @@ function Tarjeta({
               onClick={() => onParte?.(p.texto, p.ids)}
               className="cursor-pointer rounded-full bg-[#f3f1ea] px-2.5 py-1 text-xs font-medium hover:bg-[#e9e5d8] disabled:cursor-default disabled:opacity-50 dark:bg-white/10 dark:hover:bg-white/15"
             >
-              {p.texto} <b className="tabular-nums">{p.ids.length}</b>
+              {p.texto} <b className="tabular-nums">{p.valor ?? p.ids.length}</b>
             </button>
           ))}
           {alerta && (
@@ -226,7 +254,7 @@ function ListaDePedidos({ lista, onClose, onAbrir }: { lista: Lista; onClose: ()
       {!pedidos && !error && <p className="mt-4 text-sm text-neutral-500">Cargando…</p>}
       {pedidos && (
         <div className="mt-4 max-h-[65vh] overflow-auto">
-          <table className="w-full min-w-[760px] text-sm">
+          <table className="w-full min-w-[840px] text-sm">
             <thead className="sticky top-0 bg-[#fbfaf6] dark:bg-neutral-900">
               <tr className="border-b border-[#e7e3d6] text-left text-xs uppercase tracking-wide text-neutral-500 dark:border-white/10">
                 <th className="px-2 py-2">Cod</th>
@@ -234,6 +262,7 @@ function ListaDePedidos({ lista, onClose, onAbrir }: { lista: Lista; onClose: ()
                 <th className="px-2 py-2">Cliente</th>
                 <th className="px-2 py-2">Pedido</th>
                 <th className="px-2 py-2">Estado</th>
+                <th className="px-2 py-2 text-right">Saldo</th>
                 <th className="px-2 py-2">Destino</th>
                 <th className="px-2 py-2">Asesor</th>
               </tr>
@@ -250,15 +279,26 @@ function ListaDePedidos({ lista, onClose, onAbrir }: { lista: Lista; onClose: ()
                   <td className="px-2 py-2 font-semibold">{p.cliente}</td>
                   <td className="max-w-[220px] px-2 py-2 text-xs">{p.pedido}</td>
                   <td className="px-2 py-2">
-                    <EstadoUnico pedido={p} />
+                    <span className="inline-flex items-center gap-1.5">
+                      {pideContacto(p) && (
+                        <CuadroDeContacto
+                          pedido={p}
+                          onMarcado={(cambios) => setPedidos((ps) => ps && ps.map((x) => (x.id === p.id ? { ...x, ...cambios } : x)))}
+                        />
+                      )}
+                      <EstadoUnico pedido={p} />
+                    </span>
                   </td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right text-xs font-semibold">{soles(saldoPendiente(p))}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-xs">{p.provincia || p.destino || "—"}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-xs">{p.asesor || "—"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-neutral-500">Toca un pedido para abrir su ficha.</p>
+          <p className="mt-2 text-xs text-neutral-500">
+            Toca un pedido para abrir su ficha. El cuadradito anota el contacto: verde hoy, amarillo en los últimos 3 días, rojo 4 o más.
+          </p>
         </div>
       )}
     </Modal>

@@ -7,6 +7,8 @@
  * las refleja para que la pantalla no ofrezca lo que la base va a rechazar.
  */
 
+import { dayKeyInZone } from "./fechas.ts";
+
 export type RolVenta = "admin" | "encargado" | "asesor" | "asesor_temp";
 
 export const ROLES_VENTA: RolVenta[] = ["admin", "encargado", "asesor", "asesor_temp"];
@@ -113,6 +115,9 @@ export const COLUMNAS_PEDIDO_SIN_TIPO = `${COLUMNAS_PEDIDO_BASE}, prox_llamada_a
 /** Con el tipo de pedido (migración 202612050001). */
 export const COLUMNAS_PEDIDO = `${COLUMNAS_PEDIDO_SIN_TIPO}, tipo_pedido`;
 
+/** Con el último contacto con el cliente (migración 202612150001). */
+export const COLUMNAS_PEDIDO_CONTACTO = `${COLUMNAS_PEDIDO}, ultimo_contacto, ultimo_contacto_tipo, ultimo_contacto_por`;
+
 /**
  * VENTA es lo normal. REPOSICIÓN y CAMBIO salen del almacén igual, pero no son
  * venta: no le suman a la asesora ni entran en la Analítica.
@@ -172,6 +177,10 @@ export type Pedido = {
   es_prueba: boolean;
   /** Falta si todavía no se corrió el SQL 202612050001: se trata como VENTA. */
   tipo_pedido?: TipoDePedido;
+  /** Faltan si todavía no se corrió el SQL 202612150001. */
+  ultimo_contacto?: string | null;
+  ultimo_contacto_tipo?: string | null;
+  ultimo_contacto_por?: string | null;
   extra: Record<string, unknown>;
 };
 
@@ -549,4 +558,42 @@ export function pedidoDespachado(p: { tracking?: string | null; guia_swayp?: str
 
 export function bloqueadoPara(rol: RolVenta, p: Parameters<typeof pedidoDespachado>[0]): boolean {
   return (rol === "asesor" || rol === "asesor_temp") && pedidoDespachado(p);
+}
+
+/* ------------------------------------------------- contacto con el cliente */
+
+export const TIPOS_DE_CONTACTO = [
+  { valor: "LLAMADA", texto: "Llamada" },
+  { valor: "WHATSAPP", texto: "WhatsApp" },
+  { valor: "NO CONTESTA", texto: "No contesta" },
+] as const;
+
+export type Semaforo = "verde" | "amarillo" | "rojo";
+
+/** Los estados en los que hay que llamar al cliente para que pague y recoja. */
+export function pideContacto(p: { estado: string }): boolean {
+  return p.estado === "EN TRÁNSITO" || p.estado === "EN OFICINA";
+}
+
+const DIA_MS = 86_400_000;
+
+/** Días calendario (de Lima) entre el último contacto y hoy; null si nunca. */
+export function diasSinContacto(ultimo: string | null | undefined, ahora: Date = new Date()): number | null {
+  if (!ultimo) return null;
+  const dia = dayKeyInZone(ultimo, "America/Lima");
+  const hoy = dayKeyInZone(ahora, "America/Lima");
+  if (!dia || !hoy) return null;
+  return Math.max(0, Math.round((Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${dia}T00:00:00Z`)) / DIA_MS));
+}
+
+/** Verde: contactado hoy. Amarillo: en los últimos 3 días. Rojo: 4 o más, o nunca. */
+export function semaforoDeContacto(ultimo: string | null | undefined, ahora: Date = new Date()): Semaforo {
+  const dias = diasSinContacto(ultimo, ahora);
+  if (dias === null || dias >= 4) return "rojo";
+  return dias === 0 ? "verde" : "amarillo";
+}
+
+/** Saldo por cobrar: el monto menos el adelanto. */
+export function saldoPendiente(p: { monto: number | null; adelanto: number | null }): number {
+  return Math.max(0, Math.round((Number(p.monto ?? 0) - Number(p.adelanto ?? 0)) * 100) / 100);
 }
