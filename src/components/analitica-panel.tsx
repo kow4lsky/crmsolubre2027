@@ -4,6 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { actualizarAnaliticaDeFlujos } from "@/app/actions";
+import { EvaluacionPanel } from "@/components/evaluacion-panel";
 import { BOTON_SECUNDARIO } from "@/components/pedidos-ui";
 import { INPUT_CLASS } from "@/components/ui";
 import {
@@ -31,14 +32,17 @@ export function AnaliticaPanel({
   workspaceId,
   rolVenta,
   onNotice,
+  onAbrirPedido,
 }: {
   workspaceId: string;
   rolVenta: RolVenta;
   onNotice: (mensaje: string) => void;
+  onAbrirPedido?: (codigo: string) => void;
 }) {
   const supabase = getSupabaseBrowser();
   const veTodo = rolVenta === "admin" || rolVenta === "encargado";
-  const [pestana, setPestana] = useState<"asesoras" | "empresa">("asesoras");
+  const [pestana, setPestana] = useState<"asesoras" | "empresa" | "evaluacion">("asesoras");
+  const pestanas = veTodo ? (["asesoras", "empresa", "evaluacion"] as const) : (["asesoras", "evaluacion"] as const);
   const [rango, setRango] = useState<Rango>("hoy");
   const [propio, setPropio] = useState({ desde: "", hasta: "" });
   const [diasCaido, setDiasCaido] = useState(2);
@@ -54,6 +58,7 @@ export function AnaliticaPanel({
   useEffect(() => {
     let vigente = true;
     const traer = async () => {
+      if (pestana === "evaluacion") return;
       setCargando(true);
       setError(null);
       const args = { ws: workspaceId, desde: fechas.desde, hasta: fechas.hasta, dias_caido: diasCaido };
@@ -92,20 +97,20 @@ export function AnaliticaPanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-2">
-        {veTodo && (
-          <div className="mr-2 flex rounded-xl border border-neutral-200 bg-white p-1 dark:border-white/10 dark:bg-white/5">
-            {(["asesoras", "empresa"] as const).map((p) => (
+        <div className="mr-2 flex rounded-xl border border-neutral-200 bg-white p-1 dark:border-white/10 dark:bg-white/5">
+            {pestanas.map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPestana(p)}
                 className={`cursor-pointer rounded-lg px-4 py-1.5 text-sm font-semibold ${pestana === p ? "bg-amber-500 text-neutral-950" : "text-neutral-600 dark:text-neutral-300"}`}
               >
-                {p === "asesoras" ? "Asesoras" : "Empresa"}
+                {p === "asesoras" ? "Asesoras" : p === "empresa" ? "Empresa" : "Evaluación"}
               </button>
             ))}
-          </div>
-        )}
+        </div>
+        {pestana !== "evaluacion" && (
+          <>
         <label>
           <span className={`${ETIQUETA} mb-1 block`}>Periodo</span>
           <select value={rango} onChange={(e) => setRango(e.target.value as Rango)} className={`${INPUT_CLASS} h-10`}>
@@ -144,10 +149,15 @@ export function AnaliticaPanel({
         <p className="w-full text-xs text-neutral-500">
           Del {fechas.desde} al {fechas.hasta} (hora de Lima). Pendientes y caídos son la foto de <b>ahora</b>, sin importar el periodo.
         </p>
+          </>
+        )}
       </div>
 
-      {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
+      {error && pestana !== "evaluacion" && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
 
+      {pestana === "evaluacion" && (
+        <EvaluacionPanel workspaceId={workspaceId} rolVenta={rolVenta} onNotice={onNotice} onAbrirPedido={onAbrirPedido} />
+      )}
       {pestana === "asesoras" && asesoras && <VistaAsesoras asesoras={asesoras} />}
       {pestana === "empresa" && empresa && (
         <VistaEmpresa empresa={empresa} asesoras={asesoras ?? []} onActualizarFlujos={refrescarFlujos} actualizando={actualizandoFlujos} />

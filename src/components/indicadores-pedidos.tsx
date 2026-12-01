@@ -19,7 +19,7 @@ type Indicadores = {
   cobrar?: Record<"transito" | "oficina" | "lima", { ids: string[]; monto: number }> | null;
 };
 
-type Lista = { titulo: string; ids: string[] };
+export type Lista = { titulo: string; ids: string[] };
 
 const TONOS = {
   sky: { borde: "before:bg-sky-500", icono: "bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300" },
@@ -222,7 +222,7 @@ function Tarjeta({
   );
 }
 
-function ListaDePedidos({ lista, onClose, onAbrir }: { lista: Lista; onClose: () => void; onAbrir: (p: Pedido) => void }) {
+export function ListaDePedidos({ lista, onClose, onAbrir }: { lista: Lista; onClose: () => void; onAbrir: (p: Pedido) => void }) {
   const supabase = getSupabaseBrowser();
   const [pedidos, setPedidos] = useState<Pedido[] | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -602,8 +602,14 @@ export function PedidoForm({
           <Campo etiqueta="Pago completo">
             <input value={campos.pago_completo} onChange={(e) => cambiar("pago_completo", e.target.value)} className={INPUT_CLASS} />
           </Campo>
-          <Campo etiqueta="Registrado por (IA o asesora)">
-            <Lista valor={campos.cerrado_por} opciones={OPCIONES.cerradoPor} onCambio={(v) => cambiar("cerrado_por", v)} />
+          <Campo etiqueta="Cerrado por (IA o asesora)">
+            {esAdmin || rolVenta === "encargado" ? (
+              <Lista valor={campos.cerrado_por} opciones={OPCIONES.cerradoPor} onCambio={(v) => cambiar("cerrado_por", v)} />
+            ) : (
+              <p className={`${INPUT_CLASS} bg-neutral-50 dark:bg-white/5`} title="Lo pone Flujos (IA) o el CRM (asesora). Sólo el administrador lo cambia.">
+                {campos.cerrado_por || "—"}
+              </p>
+            )}
           </Campo>
           {(esAdmin || rolVenta === "encargado") && (
             <Campo etiqueta="Asignado a">

@@ -546,7 +546,15 @@ function Workspace({
               onNotice={notify}
             />
           ) : view === "Analítica" ? (
-            <AnaliticaPanel workspaceId={context.workspaceId} rolVenta={context.rolVenta} onNotice={notify} />
+            <AnaliticaPanel
+              workspaceId={context.workspaceId}
+              rolVenta={context.rolVenta}
+              onNotice={notify}
+              onAbrirPedido={(codigo) => {
+                selectView("Pedidos");
+                setPedidoPorAbrir({ codigo, vez: Date.now() });
+              }}
+            />
           ) : view === "Llamadas" ? (
             <LlamadasPanel workspaceId={context.workspaceId} timezone={data.timezone} rolVenta={context.rolVenta} onNotice={notify} />
           ) : view === "Inventario" ? (
