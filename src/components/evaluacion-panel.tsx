@@ -3,10 +3,11 @@
 import { Download, Settings2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { ComisionesMes, descargarXlsx } from "@/components/comisiones-mes";
 import { ListaDePedidos, type Lista } from "@/components/indicadores-pedidos";
 import { BOTON_SECUNDARIO } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
-import { crearXlsx } from "@/lib/escribir-xlsx";
+import { usaComisionesAntiguas } from "@/lib/comisiones";
 import {
   BONOS_CONFIRMACION,
   type DatosConfirmacion,
@@ -75,11 +76,13 @@ export function EvaluacionPanel({
   // Contar las ventas sin llamada registrada: sí en los meses de antes de Llamadas.
   const [elegido, setElegido] = useState<{ mes: string; valor: boolean } | null>(null);
   const sinLlamada = elegido?.mes === mes ? elegido.valor : contarSinLlamadaPorDefecto(mes);
+  const antiguo = usaComisionesAntiguas(mes);
 
   useEffect(() => {
     let vigente = true;
     void (async () => {
       setError(null);
+      if (antiguo) return setFilas(null);
       const { data, error: falla } = await supabase.rpc("evaluacion_del_mes", { ws: workspaceId, desde: rango.desde, hasta: rango.hasta });
       if (!vigente) return;
       if (falla) {
@@ -90,7 +93,7 @@ export function EvaluacionPanel({
     return () => {
       vigente = false;
     };
-  }, [supabase, workspaceId, rango, recarga]);
+  }, [supabase, workspaceId, rango, recarga, antiguo]);
 
   const abrir = (titulo: string, ids: string[]) => ids.length && setLista({ titulo, ids });
 
@@ -112,15 +115,7 @@ export function EvaluacionPanel({
         datos.push([nombreMes(mes), f.alias, "Recuperación", "Llamadas del mes", String(f.llamadas), "", "", `Conversión ${porcentaje(r.conversion)}`]);
       }
     }
-    const archivo = await crearXlsx(datos, "Evaluación");
-    const url = URL.createObjectURL(new Blob([archivo as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Evaluacion_${mes}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    await descargarXlsx(datos, `Evaluacion_${mes}.xlsx`, "Evaluación");
   };
 
   return (
@@ -137,14 +132,30 @@ export function EvaluacionPanel({
           </button>
         ))}
         <input type="month" value={mes} onChange={(e) => e.target.value && setMes(e.target.value)} className={`${INPUT_CLASS} h-9 w-40`} />
-        <button type="button" onClick={() => void exportar()} disabled={!filas?.length} className={`${BOTON_SECUNDARIO} ml-auto`}>
-          <Download className="size-4" /> Descargar Excel
-        </button>
+        {!antiguo && (
+          <button type="button" onClick={() => void exportar()} disabled={!filas?.length} className={`${BOTON_SECUNDARIO} ml-auto`}>
+            <Download className="size-4" /> Descargar Excel
+          </button>
+        )}
       </div>
       <p className="text-xs text-neutral-500">
-        Evaluación de <b className="capitalize">{nombreMes(mes)}</b> ({rango.desde} al {rango.hasta}), según los informes de compromiso. Toca cualquier número para ver
-        los pedidos que cuenta.
+        <b className="capitalize">{nombreMes(mes)}</b> ({rango.desde} al {rango.hasta}):{" "}
+        {antiguo
+          ? "se paga con el esquema anterior de comisiones por tipo de venta (hasta octubre 2026)."
+          : "se evalúa con los informes de compromiso (desde noviembre 2026)."}{" "}
+        Toca cualquier número para ver los pedidos que cuenta.
       </p>
+      {antiguo && (
+        <ComisionesMes
+          workspaceId={workspaceId}
+          desde={rango.desde}
+          hasta={rango.hasta}
+          titulo={nombreMes(mes)}
+          esAdmin={esAdmin}
+          onLista={abrir}
+          onNotice={onNotice}
+        />
+      )}
 
       {error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
       {filas && filas.length === 0 && <p className="text-sm text-neutral-500">No hay nadie para evaluar.</p>}
