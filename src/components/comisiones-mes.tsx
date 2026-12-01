@@ -7,7 +7,9 @@ import { BOTON_SECUNDARIO } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
 import {
   NOMBRE_TIPO,
+  NOMBRE_TRAMO,
   TIPOS_DE_VENTA,
+  TRAMOS,
   type PersonaComisiones,
   type Tarifas,
   calcularComisiones,
@@ -118,8 +120,8 @@ export function ComisionesMes({
         <div>
           <h3 className="text-lg font-semibold">Detalle de comisiones por asesor</h3>
           <p className="text-xs text-neutral-500">
-            Esquema anterior: comisión por entrega según tipo de venta y destino, <b>sólo de lo cerrado por la asesora</b>. Entregados por F. registro. Toca
-            el nombre para ver el detalle por tipo de venta.
+            Esquema anterior: la <b>efectividad</b> (entregados ÷ confirmados, contando también lo de la IA) define la tabla de tarifas, y la comisión se
+            paga <b>sólo por lo cerrado por la asesora</b>. Entregados por F. registro. Toca el nombre para ver el detalle por tipo de venta.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -259,7 +261,10 @@ function DetalleAsesor({
   };
   return (
     <Modal title={`Detalle por tipo de venta · ${c.alias}`} onClose={onClose} ancho="max-w-5xl">
-      <p className="mt-1 text-xs text-neutral-500 capitalize">{titulo}</p>
+      <p className="mt-1 text-xs text-neutral-500">
+        <span className="capitalize">{titulo}</span> · Efectividad <b>{c.efectividad === null ? "—" : `${c.efectividad}%`}</b> ({c.entregadosTodos} entregados de{" "}
+        {c.confirmados} confirmados, incluidos los de la IA) → tarifas de <b>{NOMBRE_TRAMO[c.tramo].toLowerCase()}</b>.
+      </p>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[900px] text-xs">
           <thead>
@@ -285,7 +290,7 @@ function DetalleAsesor({
                   </button>
                   {d.tipo !== "SIN TIPO" && (
                     <span className="block text-[10px] text-neutral-500">
-                      {soles(tarifas.LIMA[d.tipo])} Lima · {soles(tarifas.PROVINCIA[d.tipo])} prov.
+                      {soles(tarifas[c.tramo].LIMA[d.tipo])} Lima · {soles(tarifas[c.tramo].PROVINCIA[d.tipo])} prov.
                     </span>
                   )}
                 </td>
@@ -346,10 +351,14 @@ function EditarTarifas({
   onClose: () => void;
   onGuardado: () => void;
 }) {
-  const [valores, setValores] = useState(() => ({
-    LIMA: Object.fromEntries(TIPOS_DE_VENTA.map((t) => [t, String(tarifas.LIMA[t])])),
-    PROVINCIA: Object.fromEntries(TIPOS_DE_VENTA.map((t) => [t, String(tarifas.PROVINCIA[t])])),
-  }));
+  const [valores, setValores] = useState(() =>
+    Object.fromEntries(
+      TRAMOS.map((tr) => [
+        tr,
+        Object.fromEntries((["LIMA", "PROVINCIA"] as const).map((d) => [d, Object.fromEntries(TIPOS_DE_VENTA.map((t) => [t, String(tarifas[tr][d][t])]))])),
+      ]),
+    ) as Record<string, Record<string, Record<string, string>>>,
+  );
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -357,7 +366,12 @@ function EditarTarifas({
     setOcupado(true);
     setError(null);
     const numeros = Object.fromEntries(
-      (["LIMA", "PROVINCIA"] as const).map((d) => [d, Object.fromEntries(TIPOS_DE_VENTA.map((t) => [t, Number(valores[d][t].replace(",", "."))]))]),
+      TRAMOS.map((tr) => [
+        tr,
+        Object.fromEntries(
+          (["LIMA", "PROVINCIA"] as const).map((d) => [d, Object.fromEntries(TIPOS_DE_VENTA.map((t) => [t, Number(valores[tr][d][t].replace(",", "."))]))]),
+        ),
+      ]),
     );
     const { error: falla } = await getSupabaseBrowser().rpc("guardar_comision_tarifas", { ws: workspaceId, valores: numeros });
     setOcupado(false);
@@ -366,33 +380,40 @@ function EditarTarifas({
   };
 
   return (
-    <Modal title="Tarifas de comisión (por entrega)" onClose={onClose}>
-      <table className="mt-3 w-full text-sm">
-        <thead>
-          <tr className="text-left text-xs text-neutral-500">
-            <th className="py-1">Tipo de venta</th>
-            <th className="py-1">Lima (S/)</th>
-            <th className="py-1">Provincia (S/)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {TIPOS_DE_VENTA.map((t) => (
-            <tr key={t}>
-              <td className="py-1 pr-2 font-medium">{NOMBRE_TIPO[t]}</td>
-              {(["LIMA", "PROVINCIA"] as const).map((d) => (
-                <td key={d} className="py-1 pr-2">
-                  <input
-                    inputMode="decimal"
-                    value={valores[d][t]}
-                    onChange={(e) => setValores((v) => ({ ...v, [d]: { ...v[d], [t]: e.target.value } }))}
-                    className={INPUT_CLASS}
-                  />
-                </td>
+    <Modal title="Tarifas de comisión (por entrega)" onClose={onClose} ancho="max-w-lg">
+      <div className="mt-3 max-h-[60vh] space-y-4 overflow-y-auto">
+        {TRAMOS.map((tr) => (
+          <table key={tr} className="w-full text-sm">
+            <caption className="pb-1 text-left text-xs font-semibold">{NOMBRE_TRAMO[tr]}</caption>
+            <thead>
+              <tr className="text-left text-xs text-neutral-500">
+                <th className="py-1">Tipo de venta</th>
+                <th className="py-1">Lima (S/)</th>
+                <th className="py-1">Provincia (S/)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TIPOS_DE_VENTA.map((t) => (
+                <tr key={t}>
+                  <td className="py-1 pr-2 font-medium">{NOMBRE_TIPO[t]}</td>
+                  {(["LIMA", "PROVINCIA"] as const).map((d) => (
+                    <td key={d} className="py-1 pr-2">
+                      <input
+                        inputMode="decimal"
+                        value={valores[tr][d][t]}
+                        onChange={(e) =>
+                          setValores((v) => ({ ...v, [tr]: { ...v[tr], [d]: { ...v[tr][d], [t]: e.target.value } } }))
+                        }
+                        className={INPUT_CLASS}
+                      />
+                    </td>
+                  ))}
+                </tr>
               ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </tbody>
+          </table>
+        ))}
+      </div>
       {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onClose} className={BOTON_SECUNDARIO}>

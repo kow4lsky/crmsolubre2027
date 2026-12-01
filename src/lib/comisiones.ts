@@ -1,6 +1,7 @@
 /**
  * Comisiones del esquema anterior (hasta octubre de 2026): una tarifa por
- * entrega según el tipo de venta y el destino, sólo de lo que cerró la asesora.
+ * entrega según la efectividad del mes, el tipo de venta y el destino. La
+ * efectividad cuenta todo lo entregado; la comisión, sólo lo que cerró la asesora.
  * Desde noviembre rige la evaluación de los informes (`evaluacion.ts`).
  */
 
@@ -22,21 +23,50 @@ export const NOMBRE_TIPO: Record<TipoDeVenta | "SIN TIPO", string> = {
   "SIN TIPO": "Sin tipo de venta",
 };
 
-export type Tarifas = Record<Destino, Record<TipoDeVenta, number>>;
+/** El rango de efectividad (entregados ÷ confirmados, contando también lo de la IA). */
+export const TRAMOS = ["BAJA", "MEDIA", "ALTA"] as const;
+export type Tramo = (typeof TRAMOS)[number];
 
-/** Las de la planilla de octubre (34 entregas de Promoción 1 en Lima = S/ 51 → S/ 1.50 c/u). */
+export const NOMBRE_TRAMO: Record<Tramo, string> = {
+  BAJA: "Efectividad menor a 50%",
+  MEDIA: "Efectividad de 50% a menos de 75%",
+  ALTA: "Efectividad de 75% o más",
+};
+
+export function tramoDe(efectividad: number | null): Tramo {
+  if (efectividad === null || efectividad < 50) return "BAJA";
+  return efectividad < 75 ? "MEDIA" : "ALTA";
+}
+
+export type TarifasDeTramo = Record<Destino, Record<TipoDeVenta, number>>;
+export type Tarifas = Record<Tramo, TarifasDeTramo>;
+
+/** El esquema de comisiones de Solubre (según efectividad y tipo de venta). Recuperaventas no paga. */
 export const TARIFAS_POR_DEFECTO: Tarifas = {
-  LIMA: { RECUPERAVENTAS: 0, "PROMOCION 1": 1.5, "PROMOCION 2": 3, "PROMOCION 3": 4 },
-  PROVINCIA: { RECUPERAVENTAS: 0, "PROMOCION 1": 3, "PROMOCION 2": 5, "PROMOCION 3": 7 },
+  BAJA: {
+    LIMA: { RECUPERAVENTAS: 0, "PROMOCION 1": 1, "PROMOCION 2": 2, "PROMOCION 3": 3.5 },
+    PROVINCIA: { RECUPERAVENTAS: 0, "PROMOCION 1": 2, "PROMOCION 2": 4, "PROMOCION 3": 5.5 },
+  },
+  MEDIA: {
+    LIMA: { RECUPERAVENTAS: 0, "PROMOCION 1": 1.5, "PROMOCION 2": 3, "PROMOCION 3": 4 },
+    PROVINCIA: { RECUPERAVENTAS: 0, "PROMOCION 1": 3, "PROMOCION 2": 5, "PROMOCION 3": 7 },
+  },
+  ALTA: {
+    LIMA: { RECUPERAVENTAS: 0, "PROMOCION 1": 1.5, "PROMOCION 2": 3, "PROMOCION 3": 6.5 },
+    PROVINCIA: { RECUPERAVENTAS: 0, "PROMOCION 1": 3, "PROMOCION 2": 5, "PROMOCION 3": 12 },
+  },
 };
 
 export function tarifasDe(guardadas: unknown): Tarifas {
-  const g = (guardadas && typeof guardadas === "object" ? guardadas : {}) as Record<string, Record<string, unknown>>;
+  const g = (guardadas && typeof guardadas === "object" ? guardadas : {}) as Record<string, Record<string, Record<string, unknown>>>;
   const fuera = structuredClone(TARIFAS_POR_DEFECTO);
-  for (const destino of ["LIMA", "PROVINCIA"] as const) {
-    for (const tipo of TIPOS_DE_VENTA) {
-      const n = Number(g[destino]?.[tipo]);
-      if (g[destino]?.[tipo] !== undefined && Number.isFinite(n) && n >= 0) fuera[destino][tipo] = n;
+  for (const tramo of TRAMOS) {
+    for (const destino of ["LIMA", "PROVINCIA"] as const) {
+      for (const tipo of TIPOS_DE_VENTA) {
+        const valor = g[tramo]?.[destino]?.[tipo];
+        const n = Number(valor);
+        if (valor !== undefined && valor !== null && valor !== "" && Number.isFinite(n) && n >= 0) fuera[tramo][destino][tipo] = n;
+      }
     }
   }
   return fuera;
@@ -84,11 +114,13 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
   const porTipo = new Map<TipoDeVenta | "SIN TIPO", { lima: Celda; provincia: Celda; ia: string[]; sinDato: string[] }>();
   const noAsesor = { ia: [] as string[], sinDato: [] as string[], ventas: 0 };
   const sinTipo: string[] = [];
-  let entregadosTodos = 0;
+  // La efectividad cuenta todo lo entregado (también lo de la IA) y define las tarifas.
+  const entregadosTodos = p.grupos.reduce((n, g) => n + g.ids.length, 0);
+  const efectividad = p.confirmados ? Math.round((1000 * entregadosTodos) / p.confirmados) / 10 : null;
+  const tramo = tramoDe(efectividad);
   let comisionPlanilla = 0;
 
   for (const g of p.grupos) {
-    entregadosTodos += g.ids.length;
     const tipo = tipoDeVenta(g.tipo_venta);
     const fila = porTipo.get(tipo) ?? { lima: vacia(), provincia: vacia(), ia: [], sinDato: [] };
     porTipo.set(tipo, fila);
@@ -100,7 +132,7 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     }
     comisionPlanilla += Number(g.comision_planilla);
     if (tipo === "SIN TIPO") sinTipo.push(...g.ids);
-    const tarifa = tipo === "SIN TIPO" ? 0 : tarifas[g.destino][tipo];
+    const tarifa = tipo === "SIN TIPO" ? 0 : tarifas[tramo][g.destino][tipo];
     const comision = tarifa * g.ids.length;
     sumar(g.destino === "PROVINCIA" ? provincia : lima, g, comision);
     sumar(g.destino === "PROVINCIA" ? fila.provincia : fila.lima, g, comision);
@@ -111,7 +143,8 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     alias: p.alias,
     confirmados: p.confirmados,
     entregadosTodos,
-    efectividad: p.confirmados ? Math.round((1000 * entregadosTodos) / p.confirmados) / 10 : null,
+    efectividad,
+    tramo,
     lima: { ...lima, ventas: centimos(lima.ventas), comision: centimos(lima.comision) },
     provincia: { ...provincia, ventas: centimos(provincia.ventas), comision: centimos(provincia.comision) },
     total: {
@@ -129,7 +162,8 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
 /** El color de la efectividad, como en el CRM anterior. */
 export function rangoDeEfectividad(efectividad: number | null): { texto: string; tono: string } {
   if (efectividad === null) return { texto: "—", tono: "" };
-  if (efectividad >= 76) return { texto: "Mayor a 76%", tono: "text-emerald-700 dark:text-emerald-300" };
-  if (efectividad > 50) return { texto: "51% a 75%", tono: "text-amber-700 dark:text-amber-300" };
-  return { texto: "Menor o igual a 50%", tono: "text-red-700 dark:text-red-300" };
+  const tramo = tramoDe(efectividad);
+  if (tramo === "ALTA") return { texto: "75% o más", tono: "text-emerald-700 dark:text-emerald-300" };
+  if (tramo === "MEDIA") return { texto: "50% a menos de 75%", tono: "text-amber-700 dark:text-amber-300" };
+  return { texto: "Menor a 50%", tono: "text-red-700 dark:text-red-300" };
 }
