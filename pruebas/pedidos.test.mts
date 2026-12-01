@@ -228,3 +228,19 @@ test("una sola columna de estado: el del courier cuando salió, ENTREGADO al fin
   assert.equal(bloqueadoPara("encargado", { guia_swayp: "SW1" }), false);
   assert.equal(bloqueadoPara("asesor", { tracking: "" }), false);
 });
+
+test("contacto: verde hoy, amarillo hasta 3 días, rojo 4+ o nunca (días de Lima)", async () => {
+  const { semaforoDeContacto, diasSinContacto, pideContacto, saldoPendiente } = await import("../src/lib/pedidos.ts");
+  const ahora = new Date("2026-11-30T15:00:00Z"); // 10:00 en Lima
+  assert.equal(semaforoDeContacto(null, ahora), "rojo");
+  assert.equal(semaforoDeContacto("2026-11-30T13:30:00Z", ahora), "verde");
+  // 11 p. m. del 29 en Lima ya es 30 en UTC: igual cuenta como ayer.
+  assert.equal(diasSinContacto("2026-11-30T04:00:00Z", ahora), 1);
+  assert.equal(semaforoDeContacto("2026-11-30T04:00:00Z", ahora), "amarillo");
+  assert.equal(semaforoDeContacto("2026-11-27T20:00:00Z", ahora), "amarillo");
+  assert.equal(semaforoDeContacto("2026-11-26T20:00:00Z", ahora), "rojo");
+  assert.equal(pideContacto({ estado: "EN OFICINA" }), true);
+  assert.equal(pideContacto({ estado: "CONFIRMADO" }), false);
+  assert.equal(saldoPendiente({ monto: 89.9, adelanto: 20 }), 69.9);
+  assert.equal(saldoPendiente({ monto: 50, adelanto: 80 }), 0);
+});

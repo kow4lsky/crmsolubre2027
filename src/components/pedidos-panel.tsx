@@ -25,12 +25,14 @@ import { EnvioShalom } from "@/components/envio-shalom";
 import { ImportarShopify } from "@/components/importar-shopify";
 import { PedidoAjeno } from "@/components/pedido-ajeno";
 import { EnvioSwayp } from "@/components/envio-swayp";
+import { CuadroDeContacto } from "@/components/contacto-pedido";
 import { IndicadoresPedidos } from "@/components/indicadores-pedidos";
 import { PedidoForm } from "@/components/pedido-form";
 import { BOTON_SECUNDARIO, EstadoChip, EstadoUnico, descargar } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
 import {
   COLUMNAS_PEDIDO,
+  COLUMNAS_PEDIDO_CONTACTO,
   COLUMNAS_PEDIDO_SIN_TIPO,
   COLUMNAS_PEDIDO_BASE,
   DESPACHO_LIMA_COLUMNAS,
@@ -50,6 +52,7 @@ import {
   filaDespachoProvincia,
   filaEtiqueta,
   filaSms,
+  pideContacto,
   soles,
   terminoDeBusqueda,
   type Pedido,
@@ -156,7 +159,10 @@ export function PedidosPanel({
     if (!abrir) return;
     let vigente = true;
     void (async () => {
-      let respuesta = await supabase.from("pedidos").select(COLUMNAS_PEDIDO).eq("workspace_id", workspaceId).eq("codigo", abrir.codigo).maybeSingle();
+      let respuesta = await supabase.from("pedidos").select(COLUMNAS_PEDIDO_CONTACTO).eq("workspace_id", workspaceId).eq("codigo", abrir.codigo).maybeSingle();
+      if (respuesta.error && /ultimo_contacto/.test(respuesta.error.message)) {
+        respuesta = await supabase.from("pedidos").select(COLUMNAS_PEDIDO).eq("workspace_id", workspaceId).eq("codigo", abrir.codigo).maybeSingle();
+      }
       if (respuesta.error && /tipo_pedido/.test(respuesta.error.message)) {
         respuesta = await supabase.from("pedidos").select(COLUMNAS_PEDIDO_SIN_TIPO).eq("workspace_id", workspaceId).eq("codigo", abrir.codigo).maybeSingle();
       }
@@ -204,7 +210,10 @@ export function PedidosPanel({
         return conOrden.range(desde, desde + PEDIDOS_POR_PAGINA - 1);
       };
       // Si falta correr algún SQL reciente, se pide lo que sí existe.
-      let respuesta = await ordenada(true, COLUMNAS_PEDIDO);
+      let respuesta = await ordenada(true, COLUMNAS_PEDIDO_CONTACTO);
+      if (respuesta.error && /ultimo_contacto/.test(respuesta.error.message)) {
+        respuesta = await ordenada(true, COLUMNAS_PEDIDO);
+      }
       if (respuesta.error && /tipo_pedido/.test(respuesta.error.message)) {
         respuesta = await ordenada(true, COLUMNAS_PEDIDO_SIN_TIPO);
       }
@@ -538,7 +547,15 @@ export function PedidosPanel({
                 <td className="whitespace-nowrap px-2 py-2 font-mono">{p.dni || "—"}</td>
                 <td className="whitespace-nowrap px-2 py-2 font-mono">{p.tracking || "—"}</td>
                 <td className="px-2 py-2">
-                  <EstadoUnico pedido={p} />
+                  <span className="inline-flex items-center gap-1.5">
+                    {pideContacto(p) && (
+                      <CuadroDeContacto
+                        pedido={p}
+                        onMarcado={(cambios) => setPedidos((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...cambios } : x)))}
+                      />
+                    )}
+                    <EstadoUnico pedido={p} />
+                  </span>
                 </td>
                 <td className="whitespace-nowrap px-2 py-2">{p.provincia || "—"}</td>
                 <td className="whitespace-nowrap px-2 py-2">{p.destino || "—"}</td>
