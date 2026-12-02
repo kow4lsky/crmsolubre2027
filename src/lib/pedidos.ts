@@ -518,11 +518,89 @@ export type EstadoVisible = {
   color: string;
 };
 
-const ROJO = ESTADO_COLORES.RECHAZADO;
 const AMARILLO = ESTADO_COLORES["EN TRÁNSITO"];
 
 /** Estados de los couriers que piden atención: se pintan de rojo. */
 const PROBLEMA_COURIER = /novedad|revisi|cancel|indemniz|devoluc|devuelto|rechaz/i;
+
+/** Los estados de Shalom tal como se guardan (la etiqueta en mayúsculas). */
+export const ESTADOS_SHALOM = ["EN ORIGEN", "EN TRÁNSITO", "EN REPARTO", "EN DESTINO", "ENTREGADO", "DEVUELTO"] as const;
+
+/** Los estados de una guía de Swayp, en el orden del recorrido. Igual que `ESTADOS_SWAYP` de swayp.ts. */
+export const ESTADOS_DE_SWAYP = [
+  "Generada", "Preparada", "Por recolectar", "Asignada", "Reparto", "Novedad", "Entregada",
+  "Revisión", "Cancelación", "Cancelada", "Indemnizada", "Devolución confirmada",
+] as const;
+
+const C = {
+  gris: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300",
+  ambar: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  celeste: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
+  azul: "bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-300",
+  lila: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300",
+  naranja: "bg-orange-100 text-orange-800 dark:bg-orange-500/15 dark:text-orange-300",
+  verde: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
+  rojo: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300",
+};
+
+/** El color de cada estado del courier, parecido al de su propio panel. */
+export function colorDeCourier(courier: "SWAYP" | "SHALOM", texto: string): string {
+  const t = texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (courier === "SHALOM") {
+    if (t.includes("origen")) return C.ambar;
+    if (t.includes("transito") || t.includes("reparto")) return C.celeste;
+    if (t.includes("destino")) return C.lila;
+  } else {
+    if (t.includes("generada") || t.includes("preparada")) return C.gris;
+    if (t.includes("recolectar")) return C.ambar;
+    if (t.includes("asignada")) return C.celeste;
+    if (t.includes("reparto")) return C.azul;
+    if (t.includes("novedad") || t.includes("revision")) return C.naranja;
+    if (t.includes("indemniz")) return C.gris;
+  }
+  if (/entregad/.test(t)) return C.verde;
+  if (PROBLEMA_COURIER.test(t)) return C.rojo;
+  return AMARILLO;
+}
+
+/** Prefijos del filtro de estado para los estados de los couriers. */
+export const FILTRO_SHALOM = "Shalom · ";
+export const FILTRO_SWAYP = "Swayp · ";
+
+/** Las opciones del filtro "Estado": las del CRM y, debajo, las de Shalom y Swayp. */
+export const OPCIONES_FILTRO_ESTADO: string[] = [
+  ...ESTADOS,
+  ...ESTADOS_SHALOM.map((e) => `${FILTRO_SHALOM}${e}`),
+  ...ESTADOS_DE_SWAYP.map((e) => `${FILTRO_SWAYP}${e}`),
+];
+
+/** Separa lo elegido en el filtro por columna: estado del CRM, de Shalom y de Swayp. */
+export function separarFiltroEstado(valores: string[]): { crm: string[]; shalom: string[]; swayp: string[] } {
+  const crm: string[] = [];
+  const shalom: string[] = [];
+  const swayp: string[] = [];
+  for (const v of valores) {
+    if (v.startsWith(FILTRO_SHALOM)) shalom.push(v.slice(FILTRO_SHALOM.length));
+    else if (v.startsWith(FILTRO_SWAYP)) swayp.push(v.slice(FILTRO_SWAYP.length));
+    else crm.push(v);
+  }
+  return { crm, shalom, swayp };
+}
+
+/** El filtro `or` de PostgREST para esas tres columnas (los valores van entre comillas). */
+export function filtroOrDeEstado(f: { crm: string[]; shalom: string[]; swayp: string[] }): string {
+  const lista = (vs: string[]) => vs.map((v) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",");
+  return [
+    f.crm.length ? `estado.in.(${lista(f.crm)})` : "",
+    f.shalom.length ? `estado_shalom.in.(${lista(f.shalom)})` : "",
+    f.swayp.length ? `and(estado_swayp.in.(${lista(f.swayp)}),guia_swayp.not.is.null)` : "",
+  ]
+    .filter(Boolean)
+    .join(",");
+}
 
 /**
  * Lo que muestra la columna ESTADO: una sola, con el estado que importa.
@@ -544,7 +622,7 @@ export function estadoVisible(
     return { texto: p.estado, courier: p.estado === "ENTREGADO" ? courier : null, color: colorCrm };
   }
   const texto = courier === "SWAYP" ? swayp : shalom;
-  return { texto, courier, color: PROBLEMA_COURIER.test(texto) ? ROJO : /entregad/i.test(texto) ? ESTADO_COLORES.ENTREGADO : AMARILLO };
+  return { texto, courier, color: colorDeCourier(courier, texto) };
 }
 
 /**
