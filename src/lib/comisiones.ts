@@ -1,7 +1,8 @@
 /**
  * Comisiones del esquema anterior (hasta octubre de 2026): una tarifa por
  * entrega según la efectividad del mes, el tipo de venta y el destino. La
- * efectividad cuenta todo lo entregado; la comisión, sólo lo que cerró la asesora.
+ * efectividad cuenta todo lo entregado; la comisión, sólo lo que cerró la
+ * asesora (ni la IA ni Shopify).
  * Desde noviembre rige la evaluación de los informes (`evaluacion.ts`).
  */
 
@@ -88,7 +89,7 @@ export function tipoDeVenta(valor: string | null | undefined): TipoDeVenta | "SI
 export type Grupo = {
   tipo_venta: string;
   destino: Destino;
-  /** "ASESOR", "IA", "SHOPIFY" (cuenta como gestión de la asesora) o "" (sin dato). */
+  /** "ASESOR", "IA", "SHOPIFY" (pedido de la web: no suma comisión) o "" (sin dato). */
   cerrado: string;
   ids: string[];
   /** De `ids`: suman comisión, pero en Flujos la venta la cerró la IA. */
@@ -115,10 +116,10 @@ const centimos = (n: number) => Math.round(n * 100) / 100;
 export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
   const lima = vacia();
   const provincia = vacia();
-  const porTipo = new Map<TipoDeVenta | "SIN TIPO", { lima: Celda; provincia: Celda; ia: string[]; sinDato: string[] }>();
+  const porTipo = new Map<TipoDeVenta | "SIN TIPO", { lima: Celda; provincia: Celda; ia: string[]; shopify: string[]; sinDato: string[] }>();
   const noAsesor = { ia: [] as string[], sinDato: [] as string[], ventas: 0 };
   const sinTipo: string[] = [];
-  // Shopify: el cliente confirmó en la web y la asesora lo gestionó → suma comisión.
+  // Shopify: el cliente compró en la web; cuenta en la efectividad pero no suma comisión.
   const shopify: string[] = [];
   // A revisar: suman comisión, pero Flujos dice IA o se cambiaron a ASESOR en el CRM.
   const revisar = { flujosIa: [] as string[], cambiados: [] as string[], comision: 0 };
@@ -130,12 +131,17 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
 
   for (const g of p.grupos) {
     const tipo = tipoDeVenta(g.tipo_venta);
-    const fila = porTipo.get(tipo) ?? { lima: vacia(), provincia: vacia(), ia: [], sinDato: [] };
+    const fila = porTipo.get(tipo) ?? { lima: vacia(), provincia: vacia(), ia: [], shopify: [], sinDato: [] };
     porTipo.set(tipo, fila);
-    if (g.cerrado === "SHOPIFY") shopify.push(...g.ids);
-    if (g.cerrado !== "ASESOR" && g.cerrado !== "SHOPIFY") {
-      (g.cerrado === "IA" ? noAsesor.ia : noAsesor.sinDato).push(...g.ids);
-      (g.cerrado === "IA" ? fila.ia : fila.sinDato).push(...g.ids);
+    // Sólo lo cerrado por la asesora suma comisión.
+    if (g.cerrado !== "ASESOR") {
+      if (g.cerrado === "SHOPIFY") {
+        shopify.push(...g.ids);
+        fila.shopify.push(...g.ids);
+      } else {
+        (g.cerrado === "IA" ? noAsesor.ia : noAsesor.sinDato).push(...g.ids);
+        (g.cerrado === "IA" ? fila.ia : fila.sinDato).push(...g.ids);
+      }
       noAsesor.ventas += Number(g.ventas);
       continue;
     }

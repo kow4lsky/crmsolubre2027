@@ -239,7 +239,7 @@ export function ComisionesMes({
                   </td>
                   <td className={TD}>
                     <span className="flex gap-1">
-                      <Mini texto="Shopify ✓" ids={f.shopify} onClick={() => onLista(`${f.alias}: pedidos de Shopify (suman comisión)`, f.shopify)} />
+                      <Mini texto="Shopify" ids={f.shopify} onClick={() => onLista(`${f.alias}: pedidos de Shopify (no suman comisión)`, f.shopify)} />
                       <Mini texto="IA" ids={f.noAsesor.ia} onClick={() => onLista(`${f.alias}: entregados cerrados por la IA`, f.noAsesor.ia)} />
                       <Mini texto="Sin dato" ids={f.noAsesor.sinDato} rojo onClick={() => onLista(`${f.alias}: entregados sin "cerrado por"`, f.noAsesor.sinDato)} />
                     </span>
@@ -270,9 +270,9 @@ export function ComisionesMes({
         </table>
       </div>
       <p className="mt-2 text-[11px] text-neutral-500">
-        &quot;Revisar&quot;: <b>Shopify ✓</b> son pedidos de la web (por canal, nota, número de Shopify o mismo celular) que la asesora gestionó: <b>sí suman
-        comisión</b>. <b>IA</b> y <b>Sin dato</b> no suman: ábrelas para revisarlas cliente por cliente y, si fue la asesora, corrige &quot;Cerrado por&quot; en la
-        ficha.
+        &quot;Revisar&quot;: sólo suma comisión lo <b>cerrado por la asesora</b>. <b>Shopify</b> (pedidos de la web: por canal, nota, número de Shopify o
+        mismo celular), <b>IA</b> y <b>Sin dato</b> cuentan en la efectividad pero <b>no suman comisión</b>: ábrelos para revisarlos cliente por cliente y, si
+        fue la asesora, corrige &quot;Cerrado por&quot; en la ficha.
       </p>
 
       {detalle && (
@@ -348,7 +348,7 @@ type PedidoDetalle = {
 
 const CLASES: Record<PedidoDetalle["clasificacion"], { texto: string; tono: string; suma: boolean }> = {
   ASESOR: { texto: "Cerrado por asesora", tono: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200", suma: true },
-  SHOPIFY: { texto: "Shopify (gestión asesora)", tono: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200", suma: true },
+  SHOPIFY: { texto: "Shopify (no suma)", tono: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200", suma: false },
   IA: { texto: "Cerrado por IA", tono: "bg-neutral-200 text-neutral-700 dark:bg-white/10 dark:text-neutral-300", suma: false },
   "": { texto: "Sin dato", tono: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-200", suma: false },
 };
@@ -437,16 +437,15 @@ function DetalleAsesor({
     <Modal title={`Detalle de comisiones · ${c.alias}`} onClose={onClose} ancho="max-w-6xl">
       <p className="mt-1 text-xs text-neutral-500">
         <span className="capitalize">{titulo}</span> · Efectividad <b>{c.efectividad === null ? "—" : `${c.efectividad}%`}</b> ({c.entregadosTodos} entregados de{" "}
-        {c.confirmados} confirmados, incluidos los de la IA) → tarifas de <b>{NOMBRE_TRAMO[c.tramo].toLowerCase()}</b>. Suman comisión lo cerrado por ella y lo
-        de Shopify.
+        {c.confirmados} confirmados, incluidos IA y Shopify) → tarifas de <b>{NOMBRE_TRAMO[c.tramo].toLowerCase()}</b>. Sólo suma comisión lo cerrado por ella (no la IA ni Shopify).
       </p>
 
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[900px] text-xs">
           <thead>
-            <FilaDeGrupos antes={1} despues={3} totales={false} />
+            <FilaDeGrupos antes={1} despues={4} totales={false} />
             <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-              {["Tipo de venta", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Comisión", "IA", "Sin dato"].map(
+              {["Tipo de venta", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Comisión", "Shopify", "IA", "Sin dato"].map(
                 (t, i) => (
                   <th key={t} className={`${TH} ${COLORES_MONTOS[i - 1] ?? ""}`}>
                     {t}
@@ -482,6 +481,7 @@ function DetalleAsesor({
                 <td className={`${TD} ${COLORES_MONTOS[6]}`}>{d.lima.entregas + d.provincia.entregas}</td>
                 <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(d.lima.ventas + d.provincia.ventas)}</td>
                 <td className={`${TD} font-semibold ${COLORES_MONTOS[8]}`}>{soles(d.lima.comision + d.provincia.comision)}</td>
+                <td className={TD}>{d.shopify.length}</td>
                 <td className={TD}>{d.ia.length}</td>
                 <td className={TD}>{d.sinDato.length}</td>
               </tr>
@@ -497,6 +497,7 @@ function DetalleAsesor({
               <td className={`${TD} ${COLORES_MONTOS[6]}`}>{c.total.entregas}</td>
               <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(c.total.ventas)}</td>
               <td className={`${TD} ${COLORES_MONTOS[8]}`}>{soles(c.total.comision)}</td>
+              <td className={TD}>{c.shopify.length}</td>
               <td className={TD}>{c.noAsesor.ia.length}</td>
               <td className={TD}>{c.noAsesor.sinDato.length}</td>
             </tr>
