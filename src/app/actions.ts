@@ -4419,6 +4419,39 @@ export async function actualizarAnaliticaDeFlujos(): Promise<{ ok: true; mensaje
 }
 
 /**
+ * "Comparar con Flujos" en las comisiones: trae de Flujos quién cerró cada
+ * venta (la IA o una persona) del mes, con unos días de margen. Si no alcanza
+ * en una vuelta, se vuelve a tocar y sigue donde quedó.
+ */
+export async function compararCierresConFlujos(
+  desde: string,
+  hasta: string,
+): Promise<{ ok: true; mensaje: string; terminado: boolean } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) {
+    return { ok: false, error: "Solo el administrador o el encargado pueden hacerlo." };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta) {
+    return { ok: false, error: "Fechas no válidas." };
+  }
+  const dias: string[] = [];
+  for (let d = shiftDayKey(desde, -7); d <= shiftDayKey(hasta, 3) && dias.length < 60; d = shiftDayKey(d, 1)) dias.push(d);
+  try {
+    const { traerCierresDeFlujos } = await import("@/lib/flujos-server");
+    const r = await traerCierresDeFlujos(getSupabaseAdmin(), scope.workspaceId, dias);
+    if (!r.ok) return r;
+    const base = `Flujos: ${r.diasTraidos} día(s) traídos, ${r.pedidos} pedidos.`;
+    const celular = r.sinCelular ? ` ${r.sinCelular} vinieron sin celular y no se pueden cruzar.` : "";
+    if (r.limite) return { ok: true, terminado: false, mensaje: `${base}${celular} Flujos llegó a su límite del día: faltan ${r.diasFaltan} día(s), vuelve a tocar mañana.` };
+    if (r.diasFaltan) return { ok: true, terminado: false, mensaje: `${base}${celular} Faltan ${r.diasFaltan} día(s): vuelve a tocar "Comparar con Flujos".` };
+    return { ok: true, terminado: true, mensaje: `${base}${celular} Comparación lista.` };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
  * "Buscar ahora" en Pedidos pendientes: trae de Flujos las ventas nuevas de la
  * IA sin esperar al reloj. Cualquiera del equipo puede pedirlo.
  */

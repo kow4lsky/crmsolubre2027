@@ -166,3 +166,34 @@ export function resumirDiaDeFlujos(dia: string, leads: PedidoFlujos[], metricas:
     ventas_por_etapa,
   };
 }
+
+/* ------------------------------------------------- cierres (IA o persona) */
+
+export type CierreDeFlujos = {
+  externo_id: string;
+  lead_uuid: string | null;
+  celular: string | null;
+  creado: string | null;
+  por_ia: boolean;
+  asignado: string | null;
+  monto: number | null;
+  etapa: string | null;
+};
+
+/** Un pedido de Flujos → quién cerró la venta (la "Venta cerrada" de Flujos). */
+export function cierreDesdeFlujos(pedido: PedidoFlujos): CierreDeFlujos | null {
+  const id = primero(pedido, ["id"]);
+  if (!id) return null;
+  const crudo = primero(pedido, ["phone", "telefono", "lead_phone", "celular", "whatsapp", "customer_phone"]).replace(/\D/g, "");
+  const monto = Number(primero(pedido, ["total_amount", "total", "monto"]));
+  return {
+    externo_id: id,
+    lead_uuid: primero(pedido, ["lead_uuid", "lead_id"]) || null,
+    celular: crudo.length >= 9 ? crudo.slice(-9) : null,
+    creado: primero(pedido, ["created_at", "fecha_creacion"]) || null,
+    por_ia: esDeIA(pedido),
+    asignado: primero(pedido, ["assigned_to"]) || null,
+    monto: Number.isFinite(monto) && primero(pedido, ["total_amount", "total", "monto"]) ? monto : null,
+    etapa: primero(pedido, ["stage", "etapa"]) || null,
+  };
+}

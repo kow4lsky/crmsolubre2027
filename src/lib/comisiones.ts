@@ -91,6 +91,10 @@ export type Grupo = {
   /** "ASESOR", "IA", "SHOPIFY" (cuenta como gestión de la asesora) o "" (sin dato). */
   cerrado: string;
   ids: string[];
+  /** De `ids`: suman comisión, pero en Flujos la venta la cerró la IA. */
+  flujos_ia?: string[];
+  /** De `ids`: alguien cambió "Cerrado por" a ASESOR en el CRM. */
+  cambiados?: string[];
   ventas: number;
   comision_planilla: number;
 };
@@ -116,6 +120,8 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
   const sinTipo: string[] = [];
   // Shopify: el cliente confirmó en la web y la asesora lo gestionó → suma comisión.
   const shopify: string[] = [];
+  // A revisar: suman comisión, pero Flujos dice IA o se cambiaron a ASESOR en el CRM.
+  const revisar = { flujosIa: [] as string[], cambiados: [] as string[], comision: 0 };
   // La efectividad cuenta todo lo entregado (también lo de la IA) y define las tarifas.
   const entregadosTodos = p.grupos.reduce((n, g) => n + g.ids.length, 0);
   const efectividad = p.confirmados ? Math.round((1000 * entregadosTodos) / p.confirmados) / 10 : null;
@@ -137,6 +143,10 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     if (tipo === "SIN TIPO") sinTipo.push(...g.ids);
     const tarifa = tipo === "SIN TIPO" ? 0 : tarifas[tramo][g.destino][tipo];
     const comision = tarifa * g.ids.length;
+    const dudosos = new Set([...(g.flujos_ia ?? []), ...(g.cambiados ?? [])]);
+    revisar.flujosIa.push(...(g.flujos_ia ?? []));
+    revisar.cambiados.push(...(g.cambiados ?? []));
+    revisar.comision += tarifa * dudosos.size;
     sumar(g.destino === "PROVINCIA" ? provincia : lima, g, comision);
     sumar(g.destino === "PROVINCIA" ? fila.provincia : fila.lima, g, comision);
   }
@@ -159,6 +169,7 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     noAsesor: { ...noAsesor, ventas: centimos(noAsesor.ventas) },
     sinTipo,
     shopify,
+    revisar: { ...revisar, ids: [...new Set([...revisar.flujosIa, ...revisar.cambiados])], comision: centimos(revisar.comision) },
     detalle: orden.filter((t) => porTipo.has(t)).map((t) => ({ tipo: t, ...porTipo.get(t)! })),
   };
 }
