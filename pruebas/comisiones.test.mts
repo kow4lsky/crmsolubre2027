@@ -89,3 +89,20 @@ test("comisiones: los pedidos de Shopify cuentan como gestión de la asesora", (
   assert.deepEqual(r.shopify, ["s1", "s2"]);
   assert.deepEqual(r.noAsesor.ia, ["i1"]);
 });
+
+test("comisiones: lo que suma pero Flujos dice IA o se cambió a ASESOR queda a revisar", () => {
+  const r = calcularComisiones(
+    {
+      alias: "Y",
+      confirmados: 10,
+      grupos: [
+        { tipo_venta: "Promoción 2", destino: "LIMA", cerrado: "ASESOR", ids: ["a", "b", "c"], flujos_ia: ["a"], cambiados: ["a", "b"], ventas: 269.7, comision_planilla: 0 },
+      ],
+    },
+    TARIFAS_POR_DEFECTO,
+  );
+  // 3 de 10 = 30% → tarifa baja de Promoción 2 Lima: S/ 2. A revisar: a y b → S/ 4.
+  assert.deepEqual(r.revisar.ids, ["a", "b"]);
+  assert.equal(r.revisar.comision, 4);
+  assert.equal(r.total.comision, 6);
+});

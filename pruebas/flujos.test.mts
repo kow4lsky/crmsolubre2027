@@ -130,3 +130,12 @@ test("si Cloudflare frena al CRM, lo dice claro y sin HTML", async () => {
     servidor.close();
   }
 });
+
+test("cierre de Flujos: quién cerró la venta y el celular para cruzar", async () => {
+  const { cierreDesdeFlujos } = await import("../src/lib/flujos.ts");
+  const c = cierreDesdeFlujos({ id: "o1", lead_uuid: "l1", phone: "+51 976 363 415", created_at: "2026-10-05T15:00:00Z", created_by_ai: false, assigned_to: "u1", total_amount: 89.9, stage: "registrado" });
+  assert.deepEqual(c, { externo_id: "o1", lead_uuid: "l1", celular: "976363415", creado: "2026-10-05T15:00:00Z", por_ia: false, asignado: "u1", monto: 89.9, etapa: "registrado" });
+  assert.equal(cierreDesdeFlujos({ id: "o2", created_by_ai: true })?.por_ia, true);
+  assert.equal(cierreDesdeFlujos({ id: "o2", created_by_ai: true })?.celular, null);
+  assert.equal(cierreDesdeFlujos({}), null);
+});

@@ -2,7 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { esDeIA, propuestaDesdeFlujos, rangoDelDia, resumirDiaDeFlujos, type PedidoFlujos } from "@/lib/flujos";
+import { cierreDesdeFlujos, esDeIA, propuestaDesdeFlujos, rangoDelDia, resumirDiaDeFlujos, type PedidoFlujos } from "@/lib/flujos";
 import { dayKeyInZone } from "@/lib/fechas";
 import { credenciales } from "@/lib/integraciones-server";
 import { llamarHerramientaMcp as llamarFlujos } from "@/lib/mcp-cliente";
@@ -262,4 +262,77 @@ export async function sincronizarLlamadas(supabase: SupabaseClient, forzar = fal
         : mensaje,
     };
   }
+}
+
+/* ------------------------------------------------------------ cierres */
+
+/** Tiempo máximo por vuelta: la acción tiene 60 s y hay que responder antes. */
+const CIERRES_PRESUPUESTO_MS = 45_000;
+const CIERRES_PAGINAS_POR_DIA = 40;
+
+export type ResultadoCierres =
+  | { ok: true; diasTraidos: number; diasFaltan: number; pedidos: number; sinCelular: number; limite: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Trae de Flujos los pedidos de cada día del rango (con quién cerró la venta:
+ * la IA o una persona) y los guarda en `flujos_cierres`. Salta los días ya
+ * traídos (salvo los dos últimos, que todavía cambian) y para antes de 45 s o
+ * si Flujos dice que se llegó al límite del día: se sigue tocando otra vez.
+ */
+export async function traerCierresDeFlujos(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  dias: string[],
+): Promise<ResultadoCierres> {
+  const conexion = await credenciales("flujos", ["token", "url"]);
+  if (!conexion.ok) return { ok: false, error: "Falta conectar Flujos en Configuración → Conexiones." };
+
+  const inicio = Date.now();
+  const hoy = dayKeyInZone(new Date(), "America/Lima");
+  const { data: hechos } = await supabase.from("flujos_cierres_dias").select("dia").eq("workspace_id", workspaceId).in("dia", dias);
+  const yaTraidos = new Set((hechos ?? []).map((d) => String(d.dia)));
+  const recientes = (dia: string) => (Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${dia}T00:00:00Z`)) / 86_400_000 < 2;
+  const pendientes = dias.filter((d) => d <= hoy && (!yaTraidos.has(d) || recientes(d)));
+
+  let diasTraidos = 0;
+  let pedidos = 0;
+  let sinCelular = 0;
+  for (const dia of pendientes) {
+    if (Date.now() - inicio > CIERRES_PRESUPUESTO_MS) break;
+    try {
+      const filas = [];
+      for (let pagina = 0; pagina < CIERRES_PAGINAS_POR_DIA; pagina++) {
+        const respuesta = await llamarFlujos(conexion.valores.url, conexion.valores.token, "orders_list", {
+          ...rangoDelDia(dia),
+          limit: POR_PAGINA,
+          offset: pagina * POR_PAGINA,
+        });
+        const items = (respuesta.items ?? []) as PedidoFlujos[];
+        for (const item of items) {
+          const cierre = cierreDesdeFlujos(item);
+          if (cierre) filas.push({ workspace_id: workspaceId, ...cierre });
+        }
+        if (!respuesta.has_more || items.length < POR_PAGINA) break;
+      }
+      if (filas.length) {
+        const { error } = await supabase.from("flujos_cierres").upsert(filas, { onConflict: "workspace_id,externo_id" });
+        if (error) throw new Error(error.message);
+      }
+      const faltaCelular = filas.filter((f) => !f.celular).length;
+      await supabase
+        .from("flujos_cierres_dias")
+        .upsert({ workspace_id: workspaceId, dia, pedidos: filas.length, sin_celular: faltaCelular, traido_at: new Date().toISOString() });
+      diasTraidos++;
+      pedidos += filas.length;
+      sinCelular += faltaCelular;
+    } catch (error) {
+      const mensaje = error instanceof Error ? error.message : String(error);
+      if (/\b429\b|l[ií]mite diario/i.test(mensaje)) {
+        return { ok: true, diasTraidos, diasFaltan: pendientes.length - diasTraidos, pedidos, sinCelular, limite: true };
+      }
+      return { ok: false, error: `Flujos respondió con un error el ${dia}: ${mensaje}` };
+    }
+  }
+  return { ok: true, diasTraidos, diasFaltan: pendientes.length - diasTraidos, pedidos, sinCelular, limite: false };
 }

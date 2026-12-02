@@ -1,8 +1,9 @@
 "use client";
 
-import { Download, Settings2 } from "lucide-react";
+import { Download, RefreshCw, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { compararCierresConFlujos } from "@/app/actions";
 import { BOTON_SECUNDARIO } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
 import {
@@ -82,6 +83,16 @@ export function ComisionesMes({
   const [detalle, setDetalle] = useState<Calculo | null>(null);
   const [editando, setEditando] = useState(false);
   const [recarga, setRecarga] = useState(0);
+  const [flujos, setFlujos] = useState<{ dias_mes: number; total_dias: number; sin_celular: number; traido_at: string | null } | null>(null);
+  const [comparando, setComparando] = useState(false);
+
+  const comparar = async () => {
+    setComparando(true);
+    const r = await compararCierresConFlujos(desde, hasta);
+    setComparando(false);
+    onNotice(r.ok ? r.mensaje : r.error);
+    setRecarga((n) => n + 1);
+  };
 
   useEffect(() => {
     let vigente = true;
@@ -94,8 +105,9 @@ export function ComisionesMes({
         setPersonas(null);
         return;
       }
-      const d = data as { personas: PersonaComisiones[]; tarifas: unknown };
+      const d = data as { personas: PersonaComisiones[]; tarifas: unknown; flujos?: typeof flujos };
       setPersonas(d.personas ?? []);
+      setFlujos(d.flujos ?? null);
       setTarifas(tarifasDe(d.tarifas));
     })();
     return () => {
@@ -156,6 +168,11 @@ export function ComisionesMes({
           <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-900 dark:bg-sky-500/15 dark:text-sky-200">
             Total comisiones: {soles(total.limaC + total.provC)}
           </span>
+          {esAdmin && (
+            <button type="button" onClick={() => void comparar()} disabled={comparando} className={BOTON_SECUNDARIO} title="Trae de Flujos quién cerró cada venta">
+              <RefreshCw className={`size-4 ${comparando ? "animate-spin" : ""}`} /> {comparando ? "Comparando…" : "Comparar con Flujos"}
+            </button>
+          )}
           <button type="button" onClick={() => exportar(filas)} className={BOTON_SECUNDARIO}>
             <Download className="size-4" /> Excel
           </button>
@@ -167,12 +184,17 @@ export function ComisionesMes({
         </div>
       </div>
 
+      <p className={`mt-2 rounded-xl px-3 py-2 text-xs ${flujos?.dias_mes && flujos.dias_mes >= flujos.total_dias ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200" : "bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"}`}>
+        {flujos?.dias_mes
+          ? `Comparado con Flujos: ${flujos.dias_mes} de ${flujos.total_dias} días del mes${flujos.traido_at ? ` (último: ${new Date(flujos.traido_at).toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })})` : ""}.${flujos.sin_celular ? ` ${flujos.sin_celular} pedidos de Flujos vinieron sin celular y no se pudieron cruzar.` : ""} "⚠ A revisar" = suman comisión pero en Flujos los cerró la IA, o alguien los cambió a ASESOR en el CRM.`
+          : 'Todavía no se comparó este mes con Flujos. Toca "Comparar con Flujos" para traer quién cerró cada venta (IA o asesora) y ver las diferencias.'}
+      </p>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[1100px] text-xs">
           <thead>
-            <FilaDeGrupos antes={4} despues={1} />
+            <FilaDeGrupos antes={4} despues={2} />
             <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "Revisar"].map((t, i) => (
+              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "⚠ A revisar", "Revisar"].map((t, i) => (
                 <th key={t} className={`${TH} ${COLORES_MONTOS[i - 4] ?? ""}`}>
                   {t}
                 </th>
@@ -205,6 +227,17 @@ export function ComisionesMes({
                   <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(f.total.ventas)}</td>
                   <td className={`${TD} font-semibold ${COLORES_MONTOS[8]}`}>{soles(f.total.comision)}</td>
                   <td className={TD}>
+                    <button
+                      type="button"
+                      disabled={!f.revisar.ids.length}
+                      onClick={() => onLista(`${f.alias}: a revisar (Flujos dice IA o se cambiaron a ASESOR)`, f.revisar.ids)}
+                      className="cursor-pointer rounded-full bg-orange-100 px-2 py-0.5 font-semibold text-orange-900 disabled:cursor-default disabled:bg-transparent disabled:text-neutral-400 dark:bg-orange-500/15 dark:text-orange-200"
+                      title={`Flujos dice IA: ${f.revisar.flujosIa.length} · Cambiados a ASESOR en el CRM: ${f.revisar.cambiados.length}`}
+                    >
+                      {f.revisar.ids.length} · {soles(f.revisar.comision)}
+                    </button>
+                  </td>
+                  <td className={TD}>
                     <span className="flex gap-1">
                       <Mini texto="Shopify ✓" ids={f.shopify} onClick={() => onLista(`${f.alias}: pedidos de Shopify (suman comisión)`, f.shopify)} />
                       <Mini texto="IA" ids={f.noAsesor.ia} onClick={() => onLista(`${f.alias}: entregados cerrados por la IA`, f.noAsesor.ia)} />
@@ -228,6 +261,7 @@ export function ComisionesMes({
               <td className={`${TD} ${COLORES_MONTOS[6]}`}>{total.limaE + total.provE}</td>
               <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(total.limaV + total.provV)}</td>
               <td className={`${TD} ${COLORES_MONTOS[8]}`}>{soles(total.limaC + total.provC)}</td>
+              <td className={TD}>{soles(filas.reduce((n, f) => n + f.revisar.comision, 0))}</td>
               <td className={TD}>
                 IA {total.ia} · Sin dato {total.sin}
               </td>
@@ -305,6 +339,11 @@ type PedidoDetalle = {
   canal: string;
   clasificacion: "ASESOR" | "SHOPIFY" | "IA" | "";
   motivo: string;
+  /** "IA", "ASESORA" o "" (no se encontró en Flujos). Falta si no se corrió el SQL. */
+  flujos?: string;
+  flujos_como?: string;
+  /** El último cambio de "Cerrado por" en el CRM: "IA → ASESOR (YAHAIRA, 12/11 10:30)". */
+  cambio?: string;
 };
 
 const CLASES: Record<PedidoDetalle["clasificacion"], { texto: string; tono: string; suma: boolean }> = {
@@ -321,7 +360,21 @@ const FILTROS = [
   { valor: "SHOPIFY", texto: "Shopify" },
   { valor: "IA", texto: "Cerrados por IA" },
   { valor: "", texto: "Sin dato" },
+  { valor: "flujos_ia", texto: "⚠ Suman pero Flujos dice IA" },
+  { valor: "cambiados", texto: "⚠ Cambiados a ASESOR en el CRM" },
 ] as const;
+
+const suma = (p: PedidoDetalle) => CLASES[p.clasificacion].suma;
+const pasaFiltro = (p: PedidoDetalle, filtro: string) =>
+  filtro === "todos"
+    ? true
+    : filtro === "suman"
+      ? suma(p)
+      : filtro === "flujos_ia"
+        ? suma(p) && p.flujos === "IA"
+        : filtro === "cambiados"
+          ? /→\s*ASESOR/i.test(p.cambio ?? "")
+          : p.clasificacion === filtro;
 
 function DetalleAsesor({
   c,
@@ -365,20 +418,16 @@ function DetalleAsesor({
     const t = tipoDeVenta(p.tipo_venta);
     return t === "SIN TIPO" ? 0 : tarifas[c.tramo][p.destino][t];
   };
-  const cuenta = (v: string) =>
-    (pedidos ?? []).filter((p) => (v === "todos" ? true : v === "suman" ? CLASES[p.clasificacion].suma : p.clasificacion === v)).length;
-  const visibles = (pedidos ?? []).filter(
-    (p) =>
-      (filtro === "todos" ? true : filtro === "suman" ? CLASES[p.clasificacion].suma : p.clasificacion === filtro) &&
-      (tipo === null || tipoDeVenta(p.tipo_venta) === tipo),
-  );
+  const cuenta = (v: string) => (pedidos ?? []).filter((p) => pasaFiltro(p, v)).length;
+  const visibles = (pedidos ?? []).filter((p) => pasaFiltro(p, filtro) && (tipo === null || tipoDeVenta(p.tipo_venta) === tipo));
 
   const exportar = () => {
-    const filas: string[][] = [["Cod", "F. registro", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Canal", "Clasificación", "Motivo", "Comisión"]];
+    const filas: string[][] = [["Cod", "F. registro", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Canal", "Clasificación", "Motivo", "Flujos dice", "Cruce con Flujos", "Cambio en el CRM", "Comisión"]];
     for (const p of pedidos ?? []) {
       filas.push([
         p.codigo, p.fecha_registro, p.cliente, p.celular ?? "", p.pedido, Number(p.monto).toFixed(2), p.destino, p.tipo_venta, p.cerrado_por, p.canal,
-        CLASES[p.clasificacion].texto, p.motivo, comisionDe(p).toFixed(2),
+        CLASES[p.clasificacion].texto, p.motivo, p.flujos === "IA" ? "IA" : p.flujos === "ASESORA" ? "Asesora" : "No encontrado", p.flujos_como ?? "", p.cambio ?? "",
+        comisionDe(p).toFixed(2),
       ]);
     }
     void descargarXlsx(filas, `Comisiones_${c.alias}_${desde.slice(0, 7)}.xlsx`, c.alias);
@@ -480,10 +529,10 @@ function DetalleAsesor({
       {!pedidos && !error && <p className="mt-2 text-sm text-neutral-500">Cargando…</p>}
       {pedidos && (
         <div className="mt-2 max-h-[45vh] overflow-auto">
-          <table className="w-full min-w-[1100px] text-xs">
+          <table className="w-full min-w-[1400px] text-xs">
             <thead className="sticky top-0 bg-[#fbfaf6] dark:bg-neutral-900">
               <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-                {["Cod", "F. reg", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Cómo se contó", "Por qué (dato usado)", "Comisión"].map((t) => (
+                {["Cod", "F. reg", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Cómo se contó", "Por qué (dato usado)", "Flujos dice", "Cambio en el CRM", "Comisión"].map((t) => (
                   <th key={t} className={TH}>
                     {t}
                   </th>
@@ -513,13 +562,28 @@ function DetalleAsesor({
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cl.tono}`}>{cl.texto}</span>
                     </td>
                     <td className="max-w-[280px] px-2 py-2 text-neutral-600 dark:text-neutral-300">{p.motivo}</td>
+                    <td className="px-2 py-2" title={p.flujos_como || undefined}>
+                      {p.flujos === "IA" ? (
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cl.suma ? "bg-orange-100 text-orange-900 dark:bg-orange-500/15 dark:text-orange-200" : "bg-neutral-200 text-neutral-700 dark:bg-white/10 dark:text-neutral-300"}`}>
+                          {cl.suma ? "⚠ IA" : "IA"}
+                        </span>
+                      ) : p.flujos === "ASESORA" ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200">Asesora</span>
+                      ) : (
+                        <span className="text-neutral-400">No encontrado</span>
+                      )}
+                      {p.flujos_como && <span className="block text-[10px] text-neutral-500">{p.flujos_como}</span>}
+                    </td>
+                    <td className={`max-w-[200px] px-2 py-2 ${/→\s*ASESOR/i.test(p.cambio ?? "") ? "font-semibold text-orange-800 dark:text-orange-200" : "text-neutral-500"}`}>
+                      {p.cambio || "—"}
+                    </td>
                     <td className={`${TD} font-semibold ${COLOR.comision}`}>{cl.suma ? soles(comisionDe(p)) : "—"}</td>
                   </tr>
                 );
               })}
               {visibles.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="px-2 py-6 text-center text-neutral-500">
+                  <td colSpan={14} className="px-2 py-6 text-center text-neutral-500">
                     No hay pedidos con ese filtro.
                   </td>
                 </tr>
@@ -530,7 +594,9 @@ function DetalleAsesor({
       )}
       <p className="mt-2 text-[11px] text-neutral-500">
         Cómo se decide: primero se revisa si es de <b>Shopify</b> (canal SHOPIFY, creado por la tienda, la nota menciona Shopify, o el mismo celular que un pedido de
-        Shopify de ±15 días); si no, vale lo que dice <b>&quot;Cerrado por&quot;</b> en la ficha. Toca un pedido para abrir su ficha y corregirlo.
+        Shopify de ±15 días); si no, vale lo que dice <b>&quot;Cerrado por&quot;</b> en la ficha. <b>&quot;Flujos dice&quot;</b> es la &quot;Venta cerrada&quot; de Flujos
+        (IA o una persona), cruzada por el pedido programado desde Pendientes o por el mismo celular de 7 días antes a 3 después.{" "}
+        <b>&quot;Cambio en el CRM&quot;</b> es el último cambio de &quot;Cerrado por&quot; que quedó en el historial. Toca un pedido para abrir su ficha.
       </p>
     </Modal>
   );
