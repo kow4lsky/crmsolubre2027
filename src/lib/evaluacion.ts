@@ -159,6 +159,8 @@ export type DatosRecuperacion = {
   sin_llamada: string[];
   duplicados: string[];
   ia_excluidas: string[];
+  /** Entregadas de Shopify: confirmaciones de un pedido hecho en la web, no recuperadas. */
+  shopify?: string[];
   sin_cerrado_por: string[];
   por_conciliar: string[];
   llamadas: number;
