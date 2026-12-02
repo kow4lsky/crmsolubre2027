@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, History, Lock, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Download, History, Lock, Plus, ShieldAlert, Trash2, Undo2 } from "lucide-react";
 
 import { ticketShalomDePedido } from "@/app/actions";
 import { type FormEvent, useEffect, useState } from "react";
@@ -688,7 +688,15 @@ export function PedidoForm({
           </details>
         )}
 
-        {!nuevo && pedidoDespachado(pedido) && <SeguimientoDeEnvio pedido={pedido} timezone={timezone} />}
+        {!nuevo && pedidoDespachado(pedido) && (
+          <SeguimientoDeEnvio
+            pedido={pedido}
+            timezone={timezone}
+            workspaceId={workspaceId}
+            puedeAnular={esAdmin || rolVenta === "encargado"}
+            onAnulado={(mensaje) => onSaved(mensaje)}
+          />
+        )}
 
         {!nuevo && (
           <div>
@@ -779,7 +787,19 @@ type EventoDeEnvio = {
  * El envío del pedido: guía de Swayp o tracking de Shalom (sólo lectura), el
  * estado del courier y todo lo que fue avisando, con sus notas, costo y cobro.
  */
-function SeguimientoDeEnvio({ pedido, timezone }: { pedido: Pedido; timezone: string }) {
+function SeguimientoDeEnvio({
+  pedido,
+  timezone,
+  workspaceId,
+  puedeAnular,
+  onAnulado,
+}: {
+  pedido: Pedido;
+  timezone: string;
+  workspaceId: string;
+  puedeAnular: boolean;
+  onAnulado: (mensaje: string) => void;
+}) {
   const supabase = getSupabaseBrowser();
   const [eventos, setEventos] = useState<EventoDeEnvio[] | null>(null);
 
@@ -802,6 +822,22 @@ function SeguimientoDeEnvio({ pedido, timezone }: { pedido: Pedido; timezone: st
   const esShalom = !pedido.guia_swayp && /shalom/i.test(pedido.courier ?? "");
   const [bajando, setBajando] = useState(false);
   const [errorTicket, setErrorTicket] = useState<string | null>(null);
+
+  const [anulando, setAnulando] = useState(false);
+  const anulable = esShalom && puedeAnular && (pedido.estado === "CONFIRMADO" || pedido.estado === "EN TRÁNSITO");
+
+  /** El envío se eliminó en Shalom: el pedido vuelve a CONFIRMADO para registrarlo de nuevo. */
+  const anular = async () => {
+    if (!window.confirm(`¿Anular el registro en Shalom de ${pedido.codigo}?\n\nSe borran el tracking, la clave y el costo, y el pedido vuelve a CONFIRMADO para registrarlo de nuevo. Hazlo sólo si el envío ya no existe en Shalom.`)) return;
+    setAnulando(true);
+    setErrorTicket(null);
+    const { data, error } = await supabase.rpc("anular_registro_shalom", { ws: workspaceId, ids: [pedido.id] });
+    setAnulando(false);
+    if (error) return setErrorTicket(/anular_registro_shalom/.test(error.message) ? "Falta correr el SQL nuevo en Supabase." : error.message);
+    const r = data as { anulados: string[] };
+    if (!r.anulados.length) return setErrorTicket("No se pudo anular: el pedido ya no está en CONFIRMADO o EN TRÁNSITO.");
+    onAnulado(`${pedido.codigo}: registro en Shalom anulado. Volvió a CONFIRMADO.`);
+  };
 
   /** El ticket se pide a Shalom recién ahora, al tocar el botón. */
   const descargarTicket = async () => {
@@ -842,6 +878,17 @@ function SeguimientoDeEnvio({ pedido, timezone }: { pedido: Pedido; timezone: st
             className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
           >
             <Download className="size-3.5" /> {bajando ? "Pidiendo a Shalom…" : "Descargar ticket Shalom"}
+          </button>
+        )}
+        {anulable && (
+          <button
+            type="button"
+            disabled={anulando}
+            onClick={() => void anular()}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-red-300 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 dark:border-red-400/40 dark:text-red-300 dark:hover:bg-red-500/10"
+            title="Si el envío se eliminó en Shalom (por tiempo), vuelve el pedido a CONFIRMADO para registrarlo de nuevo"
+          >
+            <Undo2 className="size-3.5" /> {anulando ? "Anulando…" : "Anular registro Shalom"}
           </button>
         )}
       </p>

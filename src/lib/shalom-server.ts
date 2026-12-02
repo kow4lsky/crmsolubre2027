@@ -282,6 +282,9 @@ export async function actualizarEstadosShalom(
 
     let actualizados = 0;
     let emparejados = 0;
+    // Con tracking, todavía sin salir de origen y que ya no aparecen en Shalom:
+    // lo más probable es que el envío se haya eliminado (p. ej. por tiempo).
+    const desaparecidos: string[] = [];
     for (const pedido of pedidos) {
       const ordenGuardada = ordenDelTracking(pedido.tracking);
       const codigoGuardado = /-\s*([A-Z0-9]{3,6})\s*$/i.exec(pedido.tracking ?? "")?.[1]?.toUpperCase();
@@ -289,7 +292,11 @@ export async function actualizarEstadosShalom(
         (ordenGuardada ? porOrden.get(ordenGuardada) : undefined) ??
         (codigoGuardado ? porCodigo.get(codigoGuardado) : undefined) ??
         porDni.get(pedido.id);
-      if (!envio) continue;
+      if (!envio) {
+        const sinSalir = !pedido.estado_shalom || pedido.estado_shalom === etiquetaShalom("en_origen");
+        if (ordenGuardada && sinSalir && envios.length) desaparecidos.push(pedido.codigo);
+        continue;
+      }
       emparejados += 1;
       const orden = ordenGuardada;
       // Mismo código pero otro N° de orden: el tracking se anotó con el id
@@ -309,9 +316,12 @@ export async function actualizarEstadosShalom(
       `Shalom tiene ${crudos.length} envío(s) en Rastreo y ${enPendientes.length} en Envíos pendientes` +
       (porEstado.size ? ` (${[...porEstado].map(([estado, n]) => `${estado.toLowerCase()}: ${n}`).join(", ")})` : "") +
       `; ${emparejados} de ${pedidos.length} pedidos del CRM se encontraron ahí.` +
-      (envios.length ? "" : ` Respuesta de Shalom: ${forma.slice(0, 300)}`);
+      (envios.length ? "" : ` Respuesta de Shalom: ${forma.slice(0, 300)}`) +
+      (desaparecidos.length
+        ? ` ⚠️ ${desaparecidos.length} pedido(s) con tracking ya no aparecen en Shalom (¿se eliminaron por tiempo?): ${desaparecidos.slice(0, 25).join(", ")}${desaparecidos.length > 25 ? "…" : ""}. Revísalos y usa "Anular registro Shalom" para registrarlos de nuevo.`
+        : "");
     await anotarConexion(supabase, "SHALOM", `Estados de Shalom: ${actualizados} cambiaron. ${resumen}`, {
-      nivel: emparejados < pedidos.length ? "aviso" : "info",
+      nivel: emparejados < pedidos.length || desaparecidos.length ? "aviso" : "info",
       workspaceId: workspace.id,
     });
     return { ok: true, revisados: pedidos.length, actualizados, resumen };
