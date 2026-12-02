@@ -264,6 +264,38 @@ export function PedidosPanel({
   }, [supabase, workspaceId, filtros.texto, esAdmin, recarga]);
 
   const seleccionados = useMemo(() => [...seleccion.values()], [seleccion]);
+  const [anulandoShalom, setAnulandoShalom] = useState(false);
+
+  /** Los envíos se eliminaron en Shalom: vuelven a CONFIRMADO sin tracking, clave ni costo. */
+  const anularShalom = async () => {
+    const anulables = seleccionados.filter(
+      (p) => /shalom/i.test(p.courier ?? "") && (p.tracking ?? "").trim() && (p.estado === "CONFIRMADO" || p.estado === "EN TRÁNSITO"),
+    );
+    if (!anulables.length) {
+      onNotice("Ninguno de los seleccionados es un pedido de Shalom con tracking en CONFIRMADO o EN TRÁNSITO.");
+      return;
+    }
+    const otros = seleccionados.length - anulables.length;
+    const pregunta =
+      `¿Anular el registro en Shalom de ${anulables.length} pedido(s)?\n\n` +
+      "Se borran el tracking, la clave y el costo, y vuelven a CONFIRMADO para registrarlos de nuevo. Hazlo sólo si esos envíos ya no existen en Shalom." +
+      (otros ? `\n\n${otros} seleccionado(s) no se tocan (no son de Shalom, no tienen tracking o ya llegaron a la agencia).` : "");
+    if (!window.confirm(pregunta)) return;
+    setAnulandoShalom(true);
+    const { data, error } = await supabase.rpc("anular_registro_shalom", { ws: workspaceId, ids: anulables.map((p) => p.id) });
+    setAnulandoShalom(false);
+    if (error) {
+      onNotice(/anular_registro_shalom/.test(error.message) ? "Falta correr el SQL nuevo en Supabase (202612210001_anular_shalom.sql)." : error.message);
+      return;
+    }
+    const r = data as { anulados: string[]; omitidos: string[] };
+    onNotice(
+      `${r.anulados.length} pedido(s) volvieron a CONFIRMADO sin tracking: ya puedes registrarlos de nuevo en Shalom.` +
+        (r.omitidos.length ? ` No se tocaron: ${r.omitidos.join(", ")}.` : ""),
+    );
+    setSeleccion(new Map());
+    recargar();
+  };
   const todosMarcados = pedidos.length > 0 && pedidos.every((p) => seleccion.has(p.id));
   const paginas = Math.max(1, Math.ceil(total / PEDIDOS_POR_PAGINA));
 
@@ -461,6 +493,17 @@ export function PedidosPanel({
         {puedeReporte && (
           <button type="button" disabled={!seleccion.size} onClick={() => setVerShalom(true)} className={BOTON_SECUNDARIO}>
             Archivo para Shalom
+          </button>
+        )}
+        {puedeReporte && (
+          <button
+            type="button"
+            disabled={!seleccion.size || anulandoShalom}
+            onClick={() => void anularShalom()}
+            className={BOTON_SECUNDARIO}
+            title="Si los envíos se eliminaron en Shalom (por tiempo), los vuelve a CONFIRMADO sin tracking para registrarlos de nuevo"
+          >
+            {anulandoShalom ? "Anulando…" : "Anular registro Shalom"}
           </button>
         )}
         {puedeReporte && (
