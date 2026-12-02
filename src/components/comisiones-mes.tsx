@@ -15,6 +15,7 @@ import {
   calcularComisiones,
   rangoDeEfectividad,
   tarifasDe,
+  tipoDeVenta,
 } from "@/lib/comisiones";
 import { crearXlsx } from "@/lib/escribir-xlsx";
 import { soles } from "@/lib/pedidos";
@@ -24,6 +25,31 @@ type Calculo = ReturnType<typeof calcularComisiones>;
 
 const TH = "whitespace-nowrap px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wide text-neutral-500";
 const TD = "whitespace-nowrap px-2 py-2 tabular-nums";
+
+/** Un color por grupo de columnas: Lima, Provincia y cada total. */
+const COLOR = {
+  lima: "bg-sky-50 dark:bg-sky-500/10",
+  provincia: "bg-violet-50 dark:bg-violet-500/10",
+  entregas: "bg-amber-50 dark:bg-amber-500/10",
+  ventas: "bg-emerald-50 dark:bg-emerald-500/10",
+  comision: "bg-rose-50 dark:bg-rose-500/10",
+} as const;
+
+/** Las 9 columnas de montos, en orden: Lima (3), Provincia (3), total ent., total ventas, total comisión. */
+const COLORES_MONTOS = [COLOR.lima, COLOR.lima, COLOR.lima, COLOR.provincia, COLOR.provincia, COLOR.provincia, COLOR.entregas, COLOR.ventas, COLOR.comision];
+
+function FilaDeGrupos({ antes, despues, totales = true }: { antes: number; despues: number; totales?: boolean }) {
+  const g = "px-2 pt-2 pb-1 text-center text-[10px] font-bold uppercase tracking-wider";
+  return (
+    <tr>
+      {antes > 0 && <th colSpan={antes} />}
+      <th colSpan={3} className={`${g} rounded-t-lg text-sky-800 dark:text-sky-200 ${COLOR.lima}`}>Lima</th>
+      <th colSpan={3} className={`${g} rounded-t-lg text-violet-800 dark:text-violet-200 ${COLOR.provincia}`}>Provincia</th>
+      {totales && <th colSpan={3} className={`${g} text-neutral-600 dark:text-neutral-300`}>Totales</th>}
+      {despues > 0 && <th colSpan={despues} />}
+    </tr>
+  );
+}
 
 /**
  * El esquema anterior (septiembre y octubre): comisión por entrega según el
@@ -38,6 +64,7 @@ export function ComisionesMes({
   esAdmin,
   onLista,
   onNotice,
+  onAbrirPedido,
 }: {
   workspaceId: string;
   desde: string;
@@ -46,6 +73,7 @@ export function ComisionesMes({
   esAdmin: boolean;
   onLista: (titulo: string, ids: string[]) => void;
   onNotice: (mensaje: string) => void;
+  onAbrirPedido?: (codigo: string) => void;
 }) {
   const supabase = getSupabaseBrowser();
   const [personas, setPersonas] = useState<PersonaComisiones[] | null>(null);
@@ -142,9 +170,10 @@ export function ComisionesMes({
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[1100px] text-xs">
           <thead>
+            <FilaDeGrupos antes={4} despues={1} />
             <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "Revisar"].map((t) => (
-                <th key={t} className={TH}>
+              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "Revisar"].map((t, i) => (
+                <th key={t} className={`${TH} ${COLORES_MONTOS[i - 4] ?? ""}`}>
                   {t}
                 </th>
               ))}
@@ -166,15 +195,15 @@ export function ComisionesMes({
                     <b>{f.efectividad === null ? "—" : `${f.efectividad}%`}</b>
                     <span className={`block text-[10px] ${e.tono}`}>{e.texto}</span>
                   </td>
-                  <td className={TD}>{f.lima.entregas}</td>
-                  <td className={TD}>{soles(f.lima.ventas)}</td>
-                  <td className={TD}>{soles(f.lima.comision)}</td>
-                  <td className={TD}>{f.provincia.entregas}</td>
-                  <td className={TD}>{soles(f.provincia.ventas)}</td>
-                  <td className={TD}>{soles(f.provincia.comision)}</td>
-                  <td className={TD}>{f.total.entregas}</td>
-                  <td className={TD}>{soles(f.total.ventas)}</td>
-                  <td className={`${TD} font-semibold`}>{soles(f.total.comision)}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[0]}`}>{f.lima.entregas}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[1]}`}>{soles(f.lima.ventas)}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[2]}`}>{soles(f.lima.comision)}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[3]}`}>{f.provincia.entregas}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[4]}`}>{soles(f.provincia.ventas)}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[5]}`}>{soles(f.provincia.comision)}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[6]}`}>{f.total.entregas}</td>
+                  <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(f.total.ventas)}</td>
+                  <td className={`${TD} font-semibold ${COLORES_MONTOS[8]}`}>{soles(f.total.comision)}</td>
                   <td className={TD}>
                     <span className="flex gap-1">
                       <Mini texto="Shopify ✓" ids={f.shopify} onClick={() => onLista(`${f.alias}: pedidos de Shopify (suman comisión)`, f.shopify)} />
@@ -190,15 +219,15 @@ export function ComisionesMes({
               <td className={TD}>—</td>
               <td className={TD}>—</td>
               <td className={TD}>—</td>
-              <td className={TD}>{total.limaE}</td>
-              <td className={TD}>{soles(total.limaV)}</td>
-              <td className={TD}>{soles(total.limaC)}</td>
-              <td className={TD}>{total.provE}</td>
-              <td className={TD}>{soles(total.provV)}</td>
-              <td className={TD}>{soles(total.provC)}</td>
-              <td className={TD}>{total.limaE + total.provE}</td>
-              <td className={TD}>{soles(total.limaV + total.provV)}</td>
-              <td className={TD}>{soles(total.limaC + total.provC)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[0]}`}>{total.limaE}</td>
+              <td className={`${TD} ${COLORES_MONTOS[1]}`}>{soles(total.limaV)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[2]}`}>{soles(total.limaC)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[3]}`}>{total.provE}</td>
+              <td className={`${TD} ${COLORES_MONTOS[4]}`}>{soles(total.provV)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[5]}`}>{soles(total.provC)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[6]}`}>{total.limaE + total.provE}</td>
+              <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(total.limaV + total.provV)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[8]}`}>{soles(total.limaC + total.provC)}</td>
               <td className={TD}>
                 IA {total.ia} · Sin dato {total.sin}
               </td>
@@ -212,7 +241,25 @@ export function ComisionesMes({
         ficha.
       </p>
 
-      {detalle && <DetalleAsesor c={detalle} tarifas={tarifas!} titulo={titulo} onClose={() => setDetalle(null)} onLista={onLista} />}
+      {detalle && (
+        <DetalleAsesor
+          c={detalle}
+          tarifas={tarifas!}
+          titulo={titulo}
+          workspaceId={workspaceId}
+          desde={desde}
+          hasta={hasta}
+          onClose={() => setDetalle(null)}
+          onAbrir={
+            onAbrirPedido
+              ? (codigo) => {
+                  setDetalle(null);
+                  onAbrirPedido(codigo);
+                }
+              : undefined
+          }
+        />
+      )}
       {editando && tarifas && (
         <EditarTarifas
           workspaceId={workspaceId}
@@ -244,49 +291,130 @@ function Mini({ texto, ids, rojo, onClick }: { texto: string; ids: string[]; roj
   );
 }
 
+type PedidoDetalle = {
+  id: string;
+  codigo: string;
+  fecha_registro: string;
+  cliente: string;
+  celular: string | null;
+  pedido: string;
+  monto: number;
+  destino: "LIMA" | "PROVINCIA";
+  tipo_venta: string;
+  cerrado_por: string;
+  canal: string;
+  clasificacion: "ASESOR" | "SHOPIFY" | "IA" | "";
+  motivo: string;
+};
+
+const CLASES: Record<PedidoDetalle["clasificacion"], { texto: string; tono: string; suma: boolean }> = {
+  ASESOR: { texto: "Cerrado por asesora", tono: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200", suma: true },
+  SHOPIFY: { texto: "Shopify (gestión asesora)", tono: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-200", suma: true },
+  IA: { texto: "Cerrado por IA", tono: "bg-neutral-200 text-neutral-700 dark:bg-white/10 dark:text-neutral-300", suma: false },
+  "": { texto: "Sin dato", tono: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-200", suma: false },
+};
+
+const FILTROS = [
+  { valor: "todos", texto: "Todos los entregados" },
+  { valor: "suman", texto: "Suman comisión" },
+  { valor: "ASESOR", texto: "Cerrados por ella" },
+  { valor: "SHOPIFY", texto: "Shopify" },
+  { valor: "IA", texto: "Cerrados por IA" },
+  { valor: "", texto: "Sin dato" },
+] as const;
+
 function DetalleAsesor({
   c,
   tarifas,
   titulo,
+  workspaceId,
+  desde,
+  hasta,
   onClose,
-  onLista,
+  onAbrir,
 }: {
   c: Calculo;
   tarifas: Tarifas;
   titulo: string;
+  workspaceId: string;
+  desde: string;
+  hasta: string;
   onClose: () => void;
-  onLista: (titulo: string, ids: string[]) => void;
+  onAbrir?: (codigo: string) => void;
 }) {
-  const ver = (t: string, ids: string[]) => {
-    onClose();
-    onLista(t, ids);
+  const [pedidos, setPedidos] = useState<PedidoDetalle[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filtro, setFiltro] = useState<(typeof FILTROS)[number]["valor"]>("todos");
+  const [tipo, setTipo] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    void (async () => {
+      const { data, error: falla } = await getSupabaseBrowser().rpc("comisiones_detalle", { ws: workspaceId, desde, hasta, persona: c.alias });
+      if (!vigente) return;
+      if (falla) setError(/comisiones_detalle/.test(falla.message) ? "Falta correr el SQL nuevo (202612190001_comisiones_detalle.sql)." : falla.message);
+      else setPedidos((data ?? []) as PedidoDetalle[]);
+    })();
+    return () => {
+      vigente = false;
+    };
+  }, [workspaceId, desde, hasta, c.alias]);
+
+  const comisionDe = (p: PedidoDetalle) => {
+    if (!CLASES[p.clasificacion].suma) return 0;
+    const t = tipoDeVenta(p.tipo_venta);
+    return t === "SIN TIPO" ? 0 : tarifas[c.tramo][p.destino][t];
   };
+  const cuenta = (v: string) =>
+    (pedidos ?? []).filter((p) => (v === "todos" ? true : v === "suman" ? CLASES[p.clasificacion].suma : p.clasificacion === v)).length;
+  const visibles = (pedidos ?? []).filter(
+    (p) =>
+      (filtro === "todos" ? true : filtro === "suman" ? CLASES[p.clasificacion].suma : p.clasificacion === filtro) &&
+      (tipo === null || tipoDeVenta(p.tipo_venta) === tipo),
+  );
+
+  const exportar = () => {
+    const filas: string[][] = [["Cod", "F. registro", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Canal", "Clasificación", "Motivo", "Comisión"]];
+    for (const p of pedidos ?? []) {
+      filas.push([
+        p.codigo, p.fecha_registro, p.cliente, p.celular ?? "", p.pedido, Number(p.monto).toFixed(2), p.destino, p.tipo_venta, p.cerrado_por, p.canal,
+        CLASES[p.clasificacion].texto, p.motivo, comisionDe(p).toFixed(2),
+      ]);
+    }
+    void descargarXlsx(filas, `Comisiones_${c.alias}_${desde.slice(0, 7)}.xlsx`, c.alias);
+  };
+
   return (
-    <Modal title={`Detalle por tipo de venta · ${c.alias}`} onClose={onClose} ancho="max-w-5xl">
+    <Modal title={`Detalle de comisiones · ${c.alias}`} onClose={onClose} ancho="max-w-6xl">
       <p className="mt-1 text-xs text-neutral-500">
         <span className="capitalize">{titulo}</span> · Efectividad <b>{c.efectividad === null ? "—" : `${c.efectividad}%`}</b> ({c.entregadosTodos} entregados de{" "}
-        {c.confirmados} confirmados, incluidos los de la IA) → tarifas de <b>{NOMBRE_TRAMO[c.tramo].toLowerCase()}</b>.
+        {c.confirmados} confirmados, incluidos los de la IA) → tarifas de <b>{NOMBRE_TRAMO[c.tramo].toLowerCase()}</b>. Suman comisión lo cerrado por ella y lo
+        de Shopify.
       </p>
+
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[900px] text-xs">
           <thead>
+            <FilaDeGrupos antes={1} despues={3} totales={false} />
             <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-              {["Tipo de venta", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Comisión", "Cerradas IA", "Sin dato"].map((t) => (
-                <th key={t} className={TH}>
-                  {t}
-                </th>
-              ))}
+              {["Tipo de venta", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Comisión", "IA", "Sin dato"].map(
+                (t, i) => (
+                  <th key={t} className={`${TH} ${COLORES_MONTOS[i - 1] ?? ""}`}>
+                    {t}
+                  </th>
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
             {c.detalle.map((d) => (
-              <tr key={d.tipo} className="border-b border-[#efece2] dark:border-white/5">
+              <tr key={d.tipo} className={`border-b border-[#efece2] dark:border-white/5 ${tipo === d.tipo ? "outline-2 outline-amber-400" : ""}`}>
                 <td className={TD}>
                   <button
                     type="button"
-                    disabled={!d.lima.ids.length && !d.provincia.ids.length}
-                    onClick={() => ver(`${c.alias}: ${NOMBRE_TIPO[d.tipo]} (cerradas por asesora)`, [...d.lima.ids, ...d.provincia.ids])}
-                    className={`cursor-pointer font-semibold underline disabled:cursor-default disabled:no-underline ${d.tipo === "SIN TIPO" ? "text-red-700 dark:text-red-300" : ""}`}
+                    onClick={() => setTipo(tipo === d.tipo ? null : d.tipo)}
+                    className={`cursor-pointer font-semibold underline ${d.tipo === "SIN TIPO" ? "text-red-700 dark:text-red-300" : ""}`}
+                    title="Filtra la lista de abajo"
                   >
                     {NOMBRE_TIPO[d.tipo]}
                   </button>
@@ -296,48 +424,114 @@ function DetalleAsesor({
                     </span>
                   )}
                 </td>
-                <td className={TD}>{d.lima.entregas}</td>
-                <td className={TD}>{soles(d.lima.ventas)}</td>
-                <td className={TD}>{soles(d.lima.comision)}</td>
-                <td className={TD}>{d.provincia.entregas}</td>
-                <td className={TD}>{soles(d.provincia.ventas)}</td>
-                <td className={TD}>{soles(d.provincia.comision)}</td>
-                <td className={TD}>{d.lima.entregas + d.provincia.entregas}</td>
-                <td className={`${TD} font-semibold`}>{soles(d.lima.comision + d.provincia.comision)}</td>
-                <td className={TD}>
-                  <Mini texto="IA" ids={d.ia} onClick={() => ver(`${c.alias}: ${NOMBRE_TIPO[d.tipo]} cerradas por la IA`, d.ia)} />
-                </td>
-                <td className={TD}>
-                  <Mini texto="Sin dato" ids={d.sinDato} rojo onClick={() => ver(`${c.alias}: ${NOMBRE_TIPO[d.tipo]} sin "cerrado por"`, d.sinDato)} />
-                </td>
+                <td className={`${TD} ${COLORES_MONTOS[0]}`}>{d.lima.entregas}</td>
+                <td className={`${TD} ${COLORES_MONTOS[1]}`}>{soles(d.lima.ventas)}</td>
+                <td className={`${TD} ${COLORES_MONTOS[2]}`}>{soles(d.lima.comision)}</td>
+                <td className={`${TD} ${COLORES_MONTOS[3]}`}>{d.provincia.entregas}</td>
+                <td className={`${TD} ${COLORES_MONTOS[4]}`}>{soles(d.provincia.ventas)}</td>
+                <td className={`${TD} ${COLORES_MONTOS[5]}`}>{soles(d.provincia.comision)}</td>
+                <td className={`${TD} ${COLORES_MONTOS[6]}`}>{d.lima.entregas + d.provincia.entregas}</td>
+                <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(d.lima.ventas + d.provincia.ventas)}</td>
+                <td className={`${TD} font-semibold ${COLORES_MONTOS[8]}`}>{soles(d.lima.comision + d.provincia.comision)}</td>
+                <td className={TD}>{d.ia.length}</td>
+                <td className={TD}>{d.sinDato.length}</td>
               </tr>
             ))}
             <tr className="font-semibold">
               <td className={TD}>Total</td>
-              <td className={TD}>{c.lima.entregas}</td>
-              <td className={TD}>{soles(c.lima.ventas)}</td>
-              <td className={TD}>{soles(c.lima.comision)}</td>
-              <td className={TD}>{c.provincia.entregas}</td>
-              <td className={TD}>{soles(c.provincia.ventas)}</td>
-              <td className={TD}>{soles(c.provincia.comision)}</td>
-              <td className={TD}>{c.total.entregas}</td>
-              <td className={TD}>{soles(c.total.comision)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[0]}`}>{c.lima.entregas}</td>
+              <td className={`${TD} ${COLORES_MONTOS[1]}`}>{soles(c.lima.ventas)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[2]}`}>{soles(c.lima.comision)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[3]}`}>{c.provincia.entregas}</td>
+              <td className={`${TD} ${COLORES_MONTOS[4]}`}>{soles(c.provincia.ventas)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[5]}`}>{soles(c.provincia.comision)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[6]}`}>{c.total.entregas}</td>
+              <td className={`${TD} ${COLORES_MONTOS[7]}`}>{soles(c.total.ventas)}</td>
+              <td className={`${TD} ${COLORES_MONTOS[8]}`}>{soles(c.total.comision)}</td>
               <td className={TD}>{c.noAsesor.ia.length}</td>
               <td className={TD}>{c.noAsesor.sinDato.length}</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div className="mt-3 space-y-1 text-xs text-neutral-500">
-        {c.comisionPlanilla > 0 && Math.abs(c.comisionPlanilla - c.total.comision) >= 0.01 && (
-          <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
-            En tu planilla, la columna COMISIÓN de estos pedidos suma {soles(c.comisionPlanilla)}; con las tarifas da {soles(c.total.comision)}. Revisa los tipos de
-            venta o las tarifas.
-          </p>
+
+      <div className="mt-5 flex flex-wrap items-center gap-1.5">
+        <h4 className="mr-2 text-sm font-semibold">Pedidos entregados, uno por uno</h4>
+        {FILTROS.map((f) => (
+          <button
+            key={f.valor}
+            type="button"
+            onClick={() => setFiltro(f.valor)}
+            className={`cursor-pointer rounded-full px-2.5 py-1 text-xs font-semibold ${filtro === f.valor ? "bg-amber-500 text-neutral-950" : "bg-[#f3f1ea] text-neutral-700 dark:bg-white/10 dark:text-neutral-200"}`}
+          >
+            {f.texto} {pedidos ? cuenta(f.valor) : ""}
+          </button>
+        ))}
+        {tipo && (
+          <button type="button" onClick={() => setTipo(null)} className="cursor-pointer rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
+            {NOMBRE_TIPO[tipo as keyof typeof NOMBRE_TIPO]} ✕
+          </button>
         )}
-        {c.sinTipo.length > 0 && <p>{c.sinTipo.length} entrega(s) cerradas por la asesora no tienen tipo de venta: no suman comisión hasta completarlo.</p>}
-        <p>Ventas no cerradas por la asesora: {soles(c.noAsesor.ventas)} (no suman comisión).</p>
+        <button type="button" onClick={exportar} disabled={!pedidos?.length} className={`${BOTON_SECUNDARIO} ml-auto`}>
+          <Download className="size-4" /> Excel del detalle
+        </button>
       </div>
+      {error && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
+      {!pedidos && !error && <p className="mt-2 text-sm text-neutral-500">Cargando…</p>}
+      {pedidos && (
+        <div className="mt-2 max-h-[45vh] overflow-auto">
+          <table className="w-full min-w-[1100px] text-xs">
+            <thead className="sticky top-0 bg-[#fbfaf6] dark:bg-neutral-900">
+              <tr className="border-b border-[#e7e3d6] dark:border-white/10">
+                {["Cod", "F. reg", "Cliente", "Celular", "Pedido", "Monto", "Destino", "Tipo de venta", "Cerrado por (ficha)", "Cómo se contó", "Por qué (dato usado)", "Comisión"].map((t) => (
+                  <th key={t} className={TH}>
+                    {t}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visibles.map((p) => {
+                const cl = CLASES[p.clasificacion];
+                return (
+                  <tr
+                    key={p.id}
+                    onClick={() => onAbrir?.(p.codigo)}
+                    className={`border-b border-[#efece2] align-top dark:border-white/5 ${onAbrir ? "cursor-pointer hover:bg-[#f9f8f3] dark:hover:bg-white/5" : ""}`}
+                    title={onAbrir ? "Abrir la ficha" : undefined}
+                  >
+                    <td className={`${TD} font-mono`}>{p.codigo}</td>
+                    <td className={TD}>{p.fecha_registro}</td>
+                    <td className="px-2 py-2 font-semibold">{p.cliente}</td>
+                    <td className={`${TD} font-mono`}>{p.celular || "—"}</td>
+                    <td className="max-w-[200px] px-2 py-2">{p.pedido}</td>
+                    <td className={TD}>{soles(Number(p.monto))}</td>
+                    <td className={`${TD} ${p.destino === "LIMA" ? COLOR.lima : COLOR.provincia}`}>{p.destino === "LIMA" ? "Lima" : "Provincia"}</td>
+                    <td className={TD}>{p.tipo_venta || <span className="text-red-700 dark:text-red-300">—</span>}</td>
+                    <td className={TD}>{p.cerrado_por || "—"}</td>
+                    <td className={TD}>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cl.tono}`}>{cl.texto}</span>
+                    </td>
+                    <td className="max-w-[280px] px-2 py-2 text-neutral-600 dark:text-neutral-300">{p.motivo}</td>
+                    <td className={`${TD} font-semibold ${COLOR.comision}`}>{cl.suma ? soles(comisionDe(p)) : "—"}</td>
+                  </tr>
+                );
+              })}
+              {visibles.length === 0 && (
+                <tr>
+                  <td colSpan={12} className="px-2 py-6 text-center text-neutral-500">
+                    No hay pedidos con ese filtro.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-2 text-[11px] text-neutral-500">
+        Cómo se decide: primero se revisa si es de <b>Shopify</b> (canal SHOPIFY, creado por la tienda, la nota menciona Shopify, o el mismo celular que un pedido de
+        Shopify de ±15 días); si no, vale lo que dice <b>&quot;Cerrado por&quot;</b> en la ficha. Toca un pedido para abrir su ficha y corregirlo.
+      </p>
     </Modal>
   );
 }

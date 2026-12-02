@@ -154,6 +154,7 @@ export function EvaluacionPanel({
           esAdmin={esAdmin}
           onLista={abrir}
           onNotice={onNotice}
+          onAbrirPedido={onAbrirPedido}
         />
       )}
 
