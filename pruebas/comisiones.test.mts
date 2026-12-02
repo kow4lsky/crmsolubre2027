@@ -72,7 +72,7 @@ test("tarifas guardadas y meses del esquema anterior", () => {
   assert.equal(usaComisionesAntiguas("2026-11"), false);
 });
 
-test("comisiones: los pedidos de Shopify cuentan como gestión de la asesora", () => {
+test("comisiones: los pedidos de Shopify cuentan en la efectividad pero no suman comisión", () => {
   const r = calcularComisiones(
     {
       alias: "Y",
@@ -84,8 +84,10 @@ test("comisiones: los pedidos de Shopify cuentan como gestión de la asesora", (
     },
     TARIFAS_POR_DEFECTO,
   );
-  // 3 de 4 = 75% → rango alto; sólo las 2 de Shopify suman: 2 × S/ 3.
-  assert.equal(r.total.comision, 6);
+  // 3 de 4 = 75% de efectividad (cuentan Shopify e IA), pero ninguna la cerró la asesora.
+  assert.equal(r.efectividad, 75);
+  assert.equal(r.total.comision, 0);
+  assert.equal(r.total.entregas, 0);
   assert.deepEqual(r.shopify, ["s1", "s2"]);
   assert.deepEqual(r.noAsesor.ia, ["i1"]);
 });
