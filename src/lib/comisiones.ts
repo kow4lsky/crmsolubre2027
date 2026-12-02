@@ -88,7 +88,7 @@ export function tipoDeVenta(valor: string | null | undefined): TipoDeVenta | "SI
 export type Grupo = {
   tipo_venta: string;
   destino: Destino;
-  /** "ASESOR", "IA" o "" (sin dato). */
+  /** "ASESOR", "IA", "SHOPIFY" (cuenta como gestión de la asesora) o "" (sin dato). */
   cerrado: string;
   ids: string[];
   ventas: number;
@@ -114,6 +114,8 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
   const porTipo = new Map<TipoDeVenta | "SIN TIPO", { lima: Celda; provincia: Celda; ia: string[]; sinDato: string[] }>();
   const noAsesor = { ia: [] as string[], sinDato: [] as string[], ventas: 0 };
   const sinTipo: string[] = [];
+  // Shopify: el cliente confirmó en la web y la asesora lo gestionó → suma comisión.
+  const shopify: string[] = [];
   // La efectividad cuenta todo lo entregado (también lo de la IA) y define las tarifas.
   const entregadosTodos = p.grupos.reduce((n, g) => n + g.ids.length, 0);
   const efectividad = p.confirmados ? Math.round((1000 * entregadosTodos) / p.confirmados) / 10 : null;
@@ -124,7 +126,8 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     const tipo = tipoDeVenta(g.tipo_venta);
     const fila = porTipo.get(tipo) ?? { lima: vacia(), provincia: vacia(), ia: [], sinDato: [] };
     porTipo.set(tipo, fila);
-    if (g.cerrado !== "ASESOR") {
+    if (g.cerrado === "SHOPIFY") shopify.push(...g.ids);
+    if (g.cerrado !== "ASESOR" && g.cerrado !== "SHOPIFY") {
       (g.cerrado === "IA" ? noAsesor.ia : noAsesor.sinDato).push(...g.ids);
       (g.cerrado === "IA" ? fila.ia : fila.sinDato).push(...g.ids);
       noAsesor.ventas += Number(g.ventas);
@@ -155,6 +158,7 @@ export function calcularComisiones(p: PersonaComisiones, tarifas: Tarifas) {
     comisionPlanilla: centimos(comisionPlanilla),
     noAsesor: { ...noAsesor, ventas: centimos(noAsesor.ventas) },
     sinTipo,
+    shopify,
     detalle: orden.filter((t) => porTipo.has(t)).map((t) => ({ tipo: t, ...porTipo.get(t)! })),
   };
 }

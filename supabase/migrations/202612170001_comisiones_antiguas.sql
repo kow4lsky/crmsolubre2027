@@ -2,6 +2,26 @@
 -- venta (Recuperaventas, Promoción 1, 2 y 3) y destino, sólo de lo cerrado por
 -- la asesora. Postgres agrupa; la pantalla aplica las tarifas.
 
+-- Un pedido de Shopify (tienda o landing): el cliente ya lo confirmó en la web,
+-- así que no lo cerró la IA de Flujos. Se reconoce por el canal, la nota
+-- "Origen Shopify", el número de Shopify, o el mismo celular que un pedido de
+-- Shopify de ±15 días (cuando la asesora le creó otra ficha).
+create or replace function public.es_de_shopify(p public.pedidos)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(p.canal, '') ilike '%shopify%'
+      or p.shopify_id is not null
+      or coalesce(p.nota, '') ~* 'shopify'
+      or coalesce(p.extra, '{}'::jsonb) ? 'SHOPIFY PEDIDO'
+      or (coalesce(p.celular, '') <> '' and exists (
+            select 1 from public.pedidos s
+            where s.workspace_id = p.workspace_id and s.id <> p.id
+              and s.celular = p.celular
+              and (coalesce(s.canal, '') ilike '%shopify%' or s.shopify_id is not null)
+              and s.created_at between p.created_at - interval '15 days' and p.created_at + interval '15 days'));
+$$;
+
+grant execute on function public.es_de_shopify(public.pedidos) to authenticated;
+
 create table if not exists public.comision_tarifas (
   workspace_id uuid primary key references public.workspaces(id) on delete cascade,
   tarifas jsonb not null default '{}'::jsonb,
@@ -42,7 +62,7 @@ begin
   end if;
 
   with base as (
-    select p.*, upper(trim(p.asesor)) as quien
+    select p.*, upper(trim(p.asesor)) as quien, public.es_de_shopify(p) as de_shopify
     from public.pedidos p
     where p.workspace_id = ws
       and not coalesce(p.es_prueba, false)
@@ -61,7 +81,8 @@ begin
     select quien,
            coalesce(nullif(trim(tipo_venta), ''), '') as tipo_venta,
            case when destino ilike 'provincia' then 'PROVINCIA' else 'LIMA' end as destino,
-           case when coalesce(cerrado_por, '') ~* '\mIA\M' then 'IA'
+           case when de_shopify then 'SHOPIFY'
+                when coalesce(cerrado_por, '') ~* '\mIA\M' then 'IA'
                 when coalesce(cerrado_por, '') ~* 'ASESOR' then 'ASESOR'
                 else '' end as cerrado,
            jsonb_agg(id order by codigo) as ids,

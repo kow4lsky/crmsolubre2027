@@ -71,3 +71,21 @@ test("tarifas guardadas y meses del esquema anterior", () => {
   assert.equal(usaComisionesAntiguas("2026-10"), true);
   assert.equal(usaComisionesAntiguas("2026-11"), false);
 });
+
+test("comisiones: los pedidos de Shopify cuentan como gestión de la asesora", () => {
+  const r = calcularComisiones(
+    {
+      alias: "Y",
+      confirmados: 4,
+      grupos: [
+        { tipo_venta: "Promoción 2", destino: "LIMA", cerrado: "SHOPIFY", ids: ["s1", "s2"], ventas: 179.8, comision_planilla: 0 },
+        { tipo_venta: "Promoción 2", destino: "LIMA", cerrado: "IA", ids: ["i1"], ventas: 89.9, comision_planilla: 0 },
+      ],
+    },
+    TARIFAS_POR_DEFECTO,
+  );
+  // 3 de 4 = 75% → rango alto; sólo las 2 de Shopify suman: 2 × S/ 3.
+  assert.equal(r.total.comision, 6);
+  assert.deepEqual(r.shopify, ["s1", "s2"]);
+  assert.deepEqual(r.noAsesor.ia, ["i1"]);
+});

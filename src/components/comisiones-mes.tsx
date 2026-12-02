@@ -143,7 +143,7 @@ export function ComisionesMes({
         <table className="w-full min-w-[1100px] text-xs">
           <thead>
             <tr className="border-b border-[#e7e3d6] dark:border-white/10">
-              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "No cerradas por asesor"].map((t) => (
+              {["Asesor", "Conf.", "Ent.", "Efectividad", "Ent. Lima", "Ventas Lima", "Com. Lima", "Ent. Prov.", "Ventas Prov.", "Com. Prov.", "Total ent.", "Total ventas", "Total comisión", "Revisar"].map((t) => (
                 <th key={t} className={TH}>
                   {t}
                 </th>
@@ -177,6 +177,7 @@ export function ComisionesMes({
                   <td className={`${TD} font-semibold`}>{soles(f.total.comision)}</td>
                   <td className={TD}>
                     <span className="flex gap-1">
+                      <Mini texto="Shopify ✓" ids={f.shopify} onClick={() => onLista(`${f.alias}: pedidos de Shopify (suman comisión)`, f.shopify)} />
                       <Mini texto="IA" ids={f.noAsesor.ia} onClick={() => onLista(`${f.alias}: entregados cerrados por la IA`, f.noAsesor.ia)} />
                       <Mini texto="Sin dato" ids={f.noAsesor.sinDato} rojo onClick={() => onLista(`${f.alias}: entregados sin "cerrado por"`, f.noAsesor.sinDato)} />
                     </span>
@@ -206,8 +207,9 @@ export function ComisionesMes({
         </table>
       </div>
       <p className="mt-2 text-[11px] text-neutral-500">
-        &quot;No cerradas por asesor&quot;: entregas que no suman comisión (la IA las cerró o no tienen &quot;cerrado por&quot;). Ábrelas para revisarlas cliente por
-        cliente y, si fue la asesora, corrige &quot;Cerrado por&quot; en la ficha.
+        &quot;Revisar&quot;: <b>Shopify ✓</b> son pedidos de la web (por canal, nota, número de Shopify o mismo celular) que la asesora gestionó: <b>sí suman
+        comisión</b>. <b>IA</b> y <b>Sin dato</b> no suman: ábrelas para revisarlas cliente por cliente y, si fue la asesora, corrige &quot;Cerrado por&quot; en la
+        ficha.
       </p>
 
       {detalle && <DetalleAsesor c={detalle} tarifas={tarifas!} titulo={titulo} onClose={() => setDetalle(null)} onLista={onLista} />}

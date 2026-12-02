@@ -341,6 +341,7 @@ function TarjetaRecuperacion({
           onClick={() => onLista(`${fila.alias}: entregadas sin llamada registrada`, fila.sin_llamada)}
         />
         <Chip texto="Posibles duplicados (no cuentan)" ids={fila.duplicados} onClick={() => onLista(`${fila.alias}: posibles duplicados`, fila.duplicados)} />
+        <Chip texto="De Shopify (confirmaciones, no cuentan)" ids={fila.shopify ?? []} onClick={() => onLista(`${fila.alias}: pedidos de Shopify`, fila.shopify ?? [])} />
         <Chip texto="Cerradas por la IA (excluidas)" ids={fila.ia_excluidas} onClick={() => onLista(`${fila.alias}: cerradas por la IA`, fila.ia_excluidas)} />
         <Chip texto="Por conciliar (aún no entregadas)" ids={fila.por_conciliar} onClick={() => onLista(`${fila.alias}: por conciliar`, fila.por_conciliar)} />
       </div>
