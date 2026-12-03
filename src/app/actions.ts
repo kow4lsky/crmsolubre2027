@@ -4297,6 +4297,45 @@ export async function ticketShalomDePedido(pedidoId: string): Promise<{ ok: true
   }
 }
 
+/**
+ * "Cargar guías de Swayp": el Excel de guías del panel de Swayp, ya leído en
+ * el navegador. Cada guía se busca en los pedidos por guía, código WED o
+ * celular. Sin `aplicar` sólo muestra lo que cambiaría.
+ */
+export async function cargarGuiasDeSwayp(
+  guias: import("@/lib/swayp-excel").GuiaDelExcel[],
+  aplicar: boolean,
+): Promise<
+  | { ok: true; encontrados: number; actualizados: number; cambios: import("@/lib/swayp-server").CambioDeGuia[]; sinPedido: number }
+  | { ok: false; error: string }
+> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) {
+    return { ok: false, error: "Solo el administrador o el encargado pueden cargar guías de Swayp." };
+  }
+  if (!Array.isArray(guias) || guias.length === 0) return { ok: false, error: "El Excel no trae guías." };
+  if (guias.length > 5000) return { ok: false, error: "Son demasiadas guías: carga como máximo 5000 a la vez." };
+  const limpias = guias
+    .map((g) => ({
+      guia: String(g.guia ?? "").trim().slice(0, 40),
+      codigo: String(g.codigo ?? "").trim().slice(0, 4),
+      estado: String(g.estado ?? "").trim().slice(0, 60),
+      idExterno: String(g.idExterno ?? "").trim().toUpperCase().slice(0, 40),
+      celular: String(g.celular ?? "").replace(/\D/g, "").slice(-9),
+      costo: typeof g.costo === "number" && Number.isFinite(g.costo) ? g.costo : null,
+      recaudo: typeof g.recaudo === "number" && Number.isFinite(g.recaudo) ? g.recaudo : null,
+    }))
+    .filter((g) => g.guia);
+  try {
+    const { aplicarGuiasSwayp } = await import("@/lib/swayp-server");
+    const r = await aplicarGuiasSwayp(getSupabaseAdmin(), scope.workspaceId, limpias, { diasAtras: 90, simular: !aplicar });
+    return { ok: true, encontrados: r.encontrados, actualizados: r.actualizados, cambios: r.cambios, sinPedido: r.sinPedido.length };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /** "Actualizar Swayp": trae ya los estados de las guías de Swayp. */
 export async function actualizarSwaypAhora(): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
   const scope = await requireWorkspace();

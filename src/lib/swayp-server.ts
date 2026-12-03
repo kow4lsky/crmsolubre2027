@@ -237,7 +237,7 @@ export async function actualizarEstadosSwayp(supabase: SupabaseClient, forzar = 
   const base = v.base_url.replace(/\/+$/, "");
   const headers = { Authorization: `Bearer ${v.api_token}`, email: v.email, "x-country": "PE", "Content-Type": "application/json" };
   try {
-    const { leerGuiaSwayp, estadoDelCrm } = await import("@/lib/swayp");
+    const { leerGuiaSwayp } = await import("@/lib/swayp");
     const { data: workspace } = await supabase.from("workspaces").select("id").order("created_at").limit(1).maybeSingle();
     if (!workspace) return { ok: false, error: "Todavía no hay workspace." };
 
@@ -285,65 +285,7 @@ export async function actualizarEstadosSwayp(supabase: SupabaseClient, forzar = 
     }
     const guias = crudas.map(leerGuiaSwayp).filter((g) => g.guia && g.codigo);
 
-    // Los pedidos de Swayp de esos días que siguen abiertos (o sin guía).
-    const desde = fecha(new Date(ahora.getTime() - (DIAS_SWAYP + 10) * 24 * 60 * 60 * 1000));
-    const { data } = await supabase
-      .from("pedidos")
-      .select("id, codigo, celular, estado, guia_swayp, estado_swayp")
-      .eq("workspace_id", workspace.id)
-      .gte("fecha_registro", desde)
-      .or("courier.ilike.%swayp%,inventario.eq.SWAYP")
-      // Los más nuevos primero: por celular, la guía más nueva va al pedido más nuevo.
-      .order("fecha_registro", { ascending: false })
-      .limit(3000);
-    type P = { id: string; codigo: string; celular: string | null; estado: string; guia_swayp: string | null; estado_swayp: string | null };
-    const pedidos = (data ?? []) as P[];
-    const porGuia = new Map(pedidos.filter((p) => p.guia_swayp).map((p) => [p.guia_swayp as string, p]));
-    const porCodigo = new Map(pedidos.map((p) => [p.codigo.toUpperCase(), p]));
-    const usados = new Set<string>();
-
-    let encontrados = 0;
-    let actualizados = 0;
-    // De la más nueva a la más vieja: si un celular tiene varias guías, la última manda.
-    for (const g of [...guias].sort((a, b) => Number(b.guia) - Number(a.guia))) {
-      let pedido = porGuia.get(g.guia) ?? (g.idExterno ? porCodigo.get(g.idExterno) : undefined);
-      if (!pedido && g.celular.length === 9) {
-        pedido = pedidos.find((p) => !p.guia_swayp && !usados.has(p.id) && p.celular === g.celular);
-      }
-      if (!pedido || (usados.has(pedido.id) && pedido.guia_swayp !== g.guia)) continue;
-      usados.add(pedido.id);
-      encontrados += 1;
-
-      const nuevo = estadoDelCrm(g.codigo, pedido.estado);
-      const cambios: Record<string, unknown> = {};
-      if (pedido.guia_swayp !== g.guia) cambios.guia_swayp = g.guia;
-      if (pedido.estado_swayp !== g.estado) cambios.estado_swayp = g.estado;
-      if (nuevo) cambios.estado = nuevo;
-      if (nuevo === "EN TRÁNSITO") cambios.fecha_salida = ahora.toISOString();
-      if (g.costo !== null) cambios.costo_envio = g.costo;
-      if (!cambios.guia_swayp && !cambios.estado_swayp && !nuevo) continue;
-
-      const { error } = await supabase.from("pedidos").update(cambios).eq("id", pedido.id);
-      if (error) throw new Error(`${pedido.codigo}: ${error.message}`);
-      if (cambios.estado_swayp) {
-        await supabase.from("envio_eventos").insert({
-          workspace_id: workspace.id,
-          pedido_id: pedido.id,
-          courier: "SWAYP",
-          guia: g.guia,
-          estado_codigo: g.codigo,
-          estado: g.estado,
-          comentario: nuevo ? `En el CRM: ${pedido.estado} → ${nuevo}` : null,
-          entrega_id: `consulta:${g.guia}:${g.codigo}`,
-          costo: g.costo,
-          recaudo: g.recaudo,
-          datos: {},
-        });
-      }
-      // La devolución confirmada vuelve la mercadería al inventario.
-      if (g.codigo === "12") await supabase.rpc("confirmar_retorno", { ws: workspace.id, pedido: pedido.id, nota: "Swayp confirmó la devolución en su bodega" });
-      actualizados += 1;
-    }
+    const { encontrados, actualizados } = await aplicarGuiasSwayp(supabase, workspace.id, guias, { diasAtras: DIAS_SWAYP + 10 });
 
     await supabase.from("sincronizaciones").update({ ultimo_error: null }).eq("clave", "swayp_estados");
     await anotarConexion(
@@ -381,4 +323,109 @@ function hayMasPaginas(valor: unknown, pagina: number): boolean {
   const p = (v.pagination ?? v.meta ?? (v.data as Record<string, unknown> | undefined)?.pagination ?? {}) as Record<string, unknown>;
   const total = Number(p.totalPages ?? p.total_pages ?? p.last_page ?? p.pages ?? 0);
   return total > pagina;
+}
+
+/* ------------------------------------------------- guías → pedidos del CRM */
+
+export type CambioDeGuia = {
+  codigo: string;
+  cliente: string;
+  guia: string;
+  estado: string;
+  /** Cómo se encontró el pedido. */
+  por: "guía" | "código" | "celular";
+  estadoCrm: string | null;
+};
+
+/**
+ * Pasa a los pedidos de Swayp las guías que vinieron (de la API o del Excel
+ * del panel de Swayp). Empareja por guía, por el código del CRM (columna id)
+ * o por celular: los pedidos enviados con el Excel no tienen guía en el CRM,
+ * así que el celular es lo que los encuentra. Con `simular` no cambia nada y
+ * devuelve lo que haría.
+ */
+export async function aplicarGuiasSwayp(
+  supabase: SupabaseClient,
+  workspaceId: string,
+  guias: import("@/lib/swayp").GuiaSwayp[],
+  opciones: { diasAtras?: number; simular?: boolean } = {},
+): Promise<{ encontrados: number; actualizados: number; cambios: CambioDeGuia[]; sinPedido: import("@/lib/swayp").GuiaSwayp[] }> {
+  const { estadoDelCrm } = await import("@/lib/swayp");
+  const ahora = new Date();
+  const desde = new Date(ahora.getTime() - (opciones.diasAtras ?? 60) * 24 * 60 * 60 * 1000 - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const { data } = await supabase
+    .from("pedidos")
+    .select("id, codigo, cliente, celular, estado, guia_swayp, estado_swayp")
+    .eq("workspace_id", workspaceId)
+    .gte("fecha_registro", desde)
+    .or("courier.ilike.%swayp%,inventario.eq.SWAYP")
+    // Los más nuevos primero: por celular, la guía más nueva va al pedido más nuevo.
+    .order("fecha_registro", { ascending: false })
+    .limit(3000);
+  type P = { id: string; codigo: string; cliente: string; celular: string | null; estado: string; guia_swayp: string | null; estado_swayp: string | null };
+  const pedidos = (data ?? []) as P[];
+  const celularDe = (c: string | null) => {
+    const d = (c ?? "").replace(/\D/g, "");
+    return d.length > 9 ? d.slice(-9) : d;
+  };
+  const porGuia = new Map(pedidos.filter((p) => p.guia_swayp).map((p) => [p.guia_swayp as string, p]));
+  const porCodigo = new Map(pedidos.map((p) => [p.codigo.toUpperCase(), p]));
+  const usados = new Set<string>();
+  const cambios: CambioDeGuia[] = [];
+  const sinPedido: import("@/lib/swayp").GuiaSwayp[] = [];
+
+  let encontrados = 0;
+  let actualizados = 0;
+  // De la más nueva a la más vieja: si un celular tiene varias guías, la última manda.
+  for (const g of [...guias].sort((a, b) => Number(b.guia) - Number(a.guia))) {
+    let por: CambioDeGuia["por"] = "guía";
+    let pedido = porGuia.get(g.guia);
+    if (!pedido && g.idExterno) {
+      pedido = porCodigo.get(g.idExterno);
+      por = "código";
+    }
+    if (!pedido && g.celular.length === 9) {
+      pedido = pedidos.find((p) => !p.guia_swayp && !usados.has(p.id) && celularDe(p.celular) === g.celular);
+      por = "celular";
+    }
+    if (!pedido || (usados.has(pedido.id) && pedido.guia_swayp !== g.guia)) {
+      sinPedido.push(g);
+      continue;
+    }
+    usados.add(pedido.id);
+    encontrados += 1;
+
+    const nuevo = g.codigo ? estadoDelCrm(g.codigo, pedido.estado) : null;
+    const actual: Record<string, unknown> = {};
+    if (pedido.guia_swayp !== g.guia) actual.guia_swayp = g.guia;
+    if (g.estado && pedido.estado_swayp !== g.estado) actual.estado_swayp = g.estado;
+    if (nuevo) actual.estado = nuevo;
+    if (nuevo === "EN TRÁNSITO") actual.fecha_salida = ahora.toISOString();
+    if (g.costo !== null) actual.costo_envio = g.costo;
+    if (!actual.guia_swayp && !actual.estado_swayp && !nuevo) continue;
+    cambios.push({ codigo: pedido.codigo, cliente: pedido.cliente, guia: g.guia, estado: g.estado, por, estadoCrm: nuevo });
+    if (opciones.simular) continue;
+
+    const { error } = await supabase.from("pedidos").update(actual).eq("id", pedido.id);
+    if (error) throw new Error(`${pedido.codigo}: ${error.message}`);
+    if (actual.estado_swayp) {
+      await supabase.from("envio_eventos").insert({
+        workspace_id: workspaceId,
+        pedido_id: pedido.id,
+        courier: "SWAYP",
+        guia: g.guia,
+        estado_codigo: g.codigo || null,
+        estado: g.estado,
+        comentario: [nuevo && `En el CRM: ${pedido.estado} → ${nuevo}`, por === "celular" && "Encontrado por celular"].filter(Boolean).join(" · ") || null,
+        entrega_id: `consulta:${g.guia}:${g.codigo || g.estado}`,
+        costo: g.costo,
+        recaudo: g.recaudo,
+        datos: {},
+      });
+    }
+    // La devolución confirmada vuelve la mercadería al inventario.
+    if (g.codigo === "12") await supabase.rpc("confirmar_retorno", { ws: workspaceId, pedido: pedido.id, nota: "Swayp confirmó la devolución en su bodega" });
+    actualizados += 1;
+  }
+  return { encontrados, actualizados, cambios, sinPedido };
 }

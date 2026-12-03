@@ -26,6 +26,7 @@ import { ImportarShopify } from "@/components/importar-shopify";
 import { PedidoAjeno } from "@/components/pedido-ajeno";
 import { EnvioSwayp } from "@/components/envio-swayp";
 import { CuadroDeContacto } from "@/components/contacto-pedido";
+import { GuiasSwayp } from "@/components/guias-swayp";
 import { IndicadoresPedidos } from "@/components/indicadores-pedidos";
 import { PedidoForm } from "@/components/pedido-form";
 import { BOTON_SECUNDARIO, EstadoChip, EstadoUnico, descargar } from "@/components/pedidos-ui";
@@ -139,6 +140,7 @@ export function PedidosPanel({
   const [actualizandoShalom, setActualizandoShalom] = useState(false);
   const [actualizandoSwayp, setActualizandoSwayp] = useState(false);
   const [verOlva, setVerOlva] = useState(false);
+  const [verGuiasSwayp, setVerGuiasSwayp] = useState(false);
 
   // La búsqueda espera a que se deje de escribir: no una consulta por tecla.
   useEffect(() => {
@@ -403,6 +405,17 @@ export function PedidosPanel({
             <span className="hidden sm:inline">Actualizar Swayp</span>
           </button>
         )}
+        {puedeReporte && (
+          <button
+            type="button"
+            onClick={() => setVerGuiasSwayp(true)}
+            className={`${BOTON_SECUNDARIO} h-11`}
+            title="Sube el Excel de guías que descargas de Swayp: cada guía se busca por celular o código WED"
+          >
+            <FileSpreadsheet className="size-4" />
+            <span className="hidden sm:inline">Cargar guías Swayp</span>
+          </button>
+        )}
         {esAdmin && (
           <button type="button" onClick={() => setImportando(true)} className={`${BOTON_SECUNDARIO} h-11`}>
             <FileSpreadsheet className="size-4" />
@@ -535,7 +548,7 @@ export function PedidosPanel({
 
       {/* La tabla: con su propio scroll horizontal, la página no se corre. */}
       <div className="overflow-x-auto rounded-2xl border border-[#ddd8c9] bg-white dark:border-white/10 dark:bg-[#1c1811]">
-        <table className="w-full min-w-[1200px] text-left text-xs">
+        <table className="w-full min-w-[1300px] text-left text-xs">
           <thead className="bg-[#f4f1e8] text-[11px] uppercase tracking-wide text-neutral-500 dark:bg-white/5">
             <tr>
               <th className="w-9 px-3 py-2.5">
@@ -547,7 +560,7 @@ export function PedidosPanel({
                   className="size-4 accent-amber-500"
                 />
               </th>
-              {["Cod", "F. reg", "Monto", "Pedido", "Cliente", "Celular", "DNI", "Tracking", "Estado", "Provincia", "Destino", "Courier", "Asesor"].map((t) => (
+              {["Cod", "F. reg", "Monto", "Pedido", "Cliente", "Celular", "DNI", "Tracking", "Guía", "Estado", "Provincia", "Destino", "Courier", "Asesor"].map((t) => (
                 <th key={t} className="whitespace-nowrap px-2 py-2.5 font-semibold">
                   {t}
                 </th>
@@ -557,7 +570,7 @@ export function PedidosPanel({
           <tbody>
             {!cargando && pedidos.length === 0 && (
               <tr>
-                <td colSpan={15} className="px-4 py-12 text-center text-sm text-neutral-500">
+                <td colSpan={16} className="px-4 py-12 text-center text-sm text-neutral-500">
                   {error ? "—" : hayFiltros ? "No hay pedidos con esos filtros." : "Todavía no hay pedidos. Carga uno o importa tu planilla."}
                 </td>
               </tr>
@@ -595,6 +608,9 @@ export function PedidosPanel({
                 <td className="whitespace-nowrap px-2 py-2 font-mono">{p.celular || "—"}</td>
                 <td className="whitespace-nowrap px-2 py-2 font-mono">{p.dni || "—"}</td>
                 <td className="whitespace-nowrap px-2 py-2 font-mono">{p.tracking || "—"}</td>
+                <td className="whitespace-nowrap px-2 py-2 font-mono" title={p.guia_swayp ? "Guía de Swayp" : undefined}>
+                  {p.guia_swayp || "—"}
+                </td>
                 <td className="px-2 py-2">
                   <span className="inline-flex items-center gap-1.5">
                     {pideContacto(p) && (
@@ -672,6 +688,7 @@ export function PedidosPanel({
       )}
 
       {verOlva && <EnvioOlva pedidos={seleccionados} onClose={() => setVerOlva(false)} onNotice={onNotice} />}
+      {verGuiasSwayp && <GuiasSwayp onClose={() => setVerGuiasSwayp(false)} onNotice={onNotice} onAplicado={recargar} />}
 
       {verSwayp && (
         <EnvioSwayp
