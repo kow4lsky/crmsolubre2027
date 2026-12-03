@@ -215,7 +215,7 @@ test("una sola columna de estado: el del courier cuando salió, ENTREGADO al fin
   assert.equal(estadoVisible({ ...base, estado: "CONFIRMADO" }).courier, null);
   const swayp = estadoVisible({ ...base, estado: "EN TRÁNSITO", guia_swayp: "SW1", estado_swayp: "Reparto" });
   assert.deepEqual([swayp.texto, swayp.courier], ["Reparto", "SWAYP"]);
-  assert.match(estadoVisible({ ...base, estado: "EN TRÁNSITO", guia_swayp: "SW1", estado_swayp: "Novedad" }).color, /red/);
+  assert.match(estadoVisible({ ...base, estado: "EN TRÁNSITO", guia_swayp: "SW1", estado_swayp: "Novedad" }).color, /orange/);
   const shalom = estadoVisible({ ...base, estado: "EN OFICINA", tracking: "1 - A", estado_shalom: "EN DESTINO" });
   assert.deepEqual([shalom.texto, shalom.courier], ["EN DESTINO", "SHALOM"]);
   const fin = estadoVisible({ ...base, estado: "ENTREGADO", tracking: "1 - A", estado_shalom: "ENTREGADO" });
@@ -243,4 +243,25 @@ test("contacto: verde hoy, amarillo hasta 3 días, rojo 4+ o nunca (días de Lim
   assert.equal(pideContacto({ estado: "CONFIRMADO" }), false);
   assert.equal(saldoPendiente({ monto: 89.9, adelanto: 20 }), 69.9);
   assert.equal(saldoPendiente({ monto: 50, adelanto: 80 }), 0);
+});
+
+test("estado: colores de los couriers y filtro por estado de Shalom y Swayp", async () => {
+  const { colorDeCourier, estadoVisible, separarFiltroEstado, filtroOrDeEstado, OPCIONES_FILTRO_ESTADO } = await import("../src/lib/pedidos.ts");
+  assert.match(colorDeCourier("SHALOM", "EN ORIGEN"), /amber/);
+  assert.match(colorDeCourier("SHALOM", "EN DESTINO"), /violet/);
+  assert.match(colorDeCourier("SWAYP", "Reparto"), /blue/);
+  assert.match(colorDeCourier("SWAYP", "Novedad"), /orange/);
+  assert.match(colorDeCourier("SWAYP", "Entregada"), /emerald/);
+  assert.match(colorDeCourier("SWAYP", "Devolución confirmada"), /red/);
+  const v = estadoVisible({ estado: "EN TRÁNSITO", tracking: null, estado_shalom: null, estado_swayp: "Reparto", guia_swayp: "G1" });
+  assert.equal(v.courier, "SWAYP");
+  assert.equal(v.texto, "Reparto");
+  assert.ok(OPCIONES_FILTRO_ESTADO.includes("Shalom · EN ORIGEN"));
+  assert.ok(OPCIONES_FILTRO_ESTADO.includes("Swayp · Por recolectar"));
+  const partes = separarFiltroEstado(["CONFIRMADO", "Shalom · EN ORIGEN", "Swayp · Por recolectar"]);
+  assert.deepEqual(partes, { crm: ["CONFIRMADO"], shalom: ["EN ORIGEN"], swayp: ["Por recolectar"] });
+  assert.equal(
+    filtroOrDeEstado(partes),
+    'estado.in.("CONFIRMADO"),estado_shalom.in.("EN ORIGEN"),and(estado_swayp.in.("Por recolectar"),guia_swayp.not.is.null)',
+  );
 });

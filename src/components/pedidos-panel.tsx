@@ -37,7 +37,6 @@ import {
   COLUMNAS_PEDIDO_BASE,
   DESPACHO_LIMA_COLUMNAS,
   DESPACHO_PROVINCIA_COLUMNAS,
-  ESTADOS,
   ESTADOS_CERRADOS,
   ETIQUETA_COLUMNAS,
   OPCIONES,
@@ -52,7 +51,10 @@ import {
   filaDespachoProvincia,
   filaEtiqueta,
   filaSms,
+  filtroOrDeEstado,
+  OPCIONES_FILTRO_ESTADO,
   pideContacto,
+  separarFiltroEstado,
   soles,
   terminoDeBusqueda,
   type Pedido,
@@ -194,7 +196,11 @@ export function PedidosPanel({
         if (termino) consulta = consulta.ilike("busqueda", `%${termino}%`);
         if (filtros.desde) consulta = consulta.gte("fecha_registro", filtros.desde);
         if (filtros.hasta) consulta = consulta.lte("fecha_registro", filtros.hasta);
-        if (filtros.estado.length) consulta = consulta.in("estado", filtros.estado);
+        if (filtros.estado.length) {
+          // Estados del CRM, de Shalom y de Swayp: cualquiera de los elegidos.
+          const partes = separarFiltroEstado(filtros.estado);
+          consulta = partes.shalom.length || partes.swayp.length ? consulta.or(filtroOrDeEstado(partes)) : consulta.in("estado", partes.crm);
+        }
         else if (!filtros.verDepurados && !termino) consulta = consulta.neq("estado", "DEPURADO");
         if (filtros.asesor.length) consulta = consulta.in("asesor", filtros.asesor);
         if (filtros.destino.length) consulta = consulta.in("destino", filtros.destino);
@@ -425,7 +431,7 @@ export function PedidosPanel({
           Hasta
           <input type="date" value={filtros.hasta} onChange={(e) => cambiarFiltro("hasta", e.target.value)} className={SELECT_CLASS} />
         </label>
-        <Filtro etiqueta="Estado" valores={filtros.estado} opciones={[...ESTADOS]} onCambio={(v) => cambiarFiltro("estado", v)} />
+        <Filtro etiqueta="Estado" valores={filtros.estado} opciones={OPCIONES_FILTRO_ESTADO} onCambio={(v) => cambiarFiltro("estado", v)} />
         <Filtro etiqueta="Asesor" valores={filtros.asesor} opciones={[...OPCIONES.asesor]} onCambio={(v) => cambiarFiltro("asesor", v)} />
         <Filtro etiqueta="Destino" valores={filtros.destino} opciones={[...OPCIONES.destino]} onCambio={(v) => cambiarFiltro("destino", v)} />
         <Filtro etiqueta="Canal" valores={filtros.canal} opciones={[...OPCIONES.canal]} onCambio={(v) => cambiarFiltro("canal", v)} />
@@ -798,17 +804,29 @@ function Filtro({
         <>
           <button type="button" aria-label="Cerrar" className="fixed inset-0 z-20 cursor-default" onClick={() => setAbierto(false)} />
           <div className="absolute left-0 z-30 mt-1 max-h-80 w-60 overflow-auto rounded-xl border border-[#ddd8c9] bg-white p-2 shadow-xl dark:border-white/10 dark:bg-[#1c1811]">
-            {opciones.map((opcion) => (
-              <label key={opcion} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-white/10">
-                <input
-                  type="checkbox"
-                  checked={valores.includes(opcion)}
-                  onChange={() => alternar(opcion)}
-                  className="size-4 accent-amber-500"
-                />
-                {opcion}
-              </label>
-            ))}
+            {opciones.map((opcion, i) => {
+              // Los estados de los couriers van agrupados bajo su nombre.
+              const grupo = /^(Shalom|Swayp) · /.exec(opcion)?.[1] ?? null;
+              const grupoAnterior = i > 0 ? (/^(Shalom|Swayp) · /.exec(opciones[i - 1])?.[1] ?? null) : null;
+              return (
+                <div key={opcion}>
+                  {grupo && grupo !== grupoAnterior && (
+                    <p className="mt-2 border-t border-[#efece2] px-2 pt-2 text-[11px] font-bold uppercase tracking-wide text-neutral-500 dark:border-white/10">
+                      Estado en {grupo}
+                    </p>
+                  )}
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-white/10">
+                    <input
+                      type="checkbox"
+                      checked={valores.includes(opcion)}
+                      onChange={() => alternar(opcion)}
+                      className="size-4 accent-amber-500"
+                    />
+                    {grupo ? opcion.slice(grupo.length + 3) : opcion}
+                  </label>
+                </div>
+              );
+            })}
             {valores.length > 0 && (
               <button
                 type="button"
