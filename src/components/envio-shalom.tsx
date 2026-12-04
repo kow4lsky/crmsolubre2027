@@ -12,6 +12,8 @@ import { AGENCIAS_SHALOM } from "@/lib/agencias-shalom";
 import {
   cajaShalom,
   documentosRechazadosShalom,
+  DECLARACION_SHALOM_POR_DEFECTO,
+  DECLARACIONES_SHALOM,
   llenarHojaShalom,
   problemasDeFilaShalom,
   productosPrincipales,
@@ -83,6 +85,23 @@ export function EnvioShalom({
     });
   });
   const [generando, setGenerando] = useState(false);
+  // La declaración jurada que pide Shalom (se recuerda en este navegador).
+  const [declaracion, setDeclaracion] = useState<string>(() => {
+    try {
+      const guardada = localStorage.getItem("crm-solubre:declaracion-shalom");
+      return guardada && (DECLARACIONES_SHALOM as readonly string[]).includes(guardada) ? guardada : DECLARACION_SHALOM_POR_DEFECTO;
+    } catch {
+      return DECLARACION_SHALOM_POR_DEFECTO;
+    }
+  });
+  const elegirDeclaracion = (valor: string) => {
+    setDeclaracion(valor);
+    try {
+      localStorage.setItem("crm-solubre:declaracion-shalom", valor);
+    } catch {
+      // Sin almacenamiento, igual vale para esta vez.
+    }
+  };
   const [resultado, setResultado] = useState<ResultadoShalom | null>(null);
   const [errorRegistro, setErrorRegistro] = useState<string | null>(null);
   const [individuales, setIndividuales] = useState<ResultadoShalom | null>(null);
@@ -108,7 +127,7 @@ export function EnvioShalom({
     const ruta = "xl/worksheets/sheet1.xml";
     const hoja = await zip.file(ruta)?.async("string");
     if (!hoja) throw new Error("La plantilla de Shalom no tiene la hoja de envíos.");
-    const datos: FilaShalom[] = filas.map((f) => ({ documento: f.documento, telefono: f.telefono, destino: f.destino, caja: f.caja }));
+    const datos: FilaShalom[] = filas.map((f) => ({ documento: f.documento, telefono: f.telefono, destino: f.destino, caja: f.caja, declaracion }));
     zip.file(ruta, llenarHojaShalom(hoja, datos));
     return zip;
   };
@@ -295,9 +314,24 @@ export function EnvioShalom({
             </tbody>
           </table>
         </div>
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-semibold">Declaración jurada (Shalom):</span>
+          <select
+            value={declaracion}
+            onChange={(e) => elegirDeclaracion(e.target.value)}
+            className="rounded-lg border border-[#ddd8c9] bg-white px-2 py-1 text-xs dark:border-white/10 dark:bg-white/5"
+          >
+            {DECLARACIONES_SHALOM.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-neutral-500">Va en todos los envíos de este archivo.</span>
+        </label>
         <p className="text-xs text-neutral-500">
-          En el archivo van: origen AV JOSE LEAL CDRA 6, cantidad 1 y las medidas de cada caja. La clave y el &quot;No deseo&quot; de cobro seguro se
-          confirman en Shalom al subirlo.
+          En el archivo van: origen AV JOSE LEAL CDRA 6, cantidad 1, las medidas de cada caja y la declaración jurada elegida. La clave y el &quot;No
+          deseo&quot; de cobro seguro se confirman en Shalom al subirlo.
         </p>
         {errorRegistro && (
           <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-500/10 dark:text-red-200">

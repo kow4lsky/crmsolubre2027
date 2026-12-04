@@ -44,7 +44,7 @@ test("llena la plantilla real de Shalom desde la fila 2", async () => {
   const hoja = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
   const llena = llenarHojaShalom(hoja, [
     { documento: "48419937", telefono: "948584475", destino: "JAEN CO", caja: "PAQUETE M" },
-    { documento: "12345678", telefono: "912345678", destino: "AGUAS VERDES", caja: "PAQUETE S" },
+    { documento: "12345678", telefono: "912345678", destino: "AGUAS VERDES", caja: "PAQUETE S", declaracion: "ROPA (USO PERSONAL)" },
   ]);
   const fila = (r: number) => new RegExp(`<row r="${r}"[^>]*>[\\s\\S]*?</row>`).exec(llena)![0];
   const f2 = fila(2);
@@ -54,10 +54,13 @@ test("llena la plantilla real de Shalom desde la fila 2", async () => {
   assert.match(f2, /<t>JAEN CO<\/t>/);
   assert.match(f2, /<t>PAQUETE M<\/t>/);
   assert.match(f2, /<c r="L2" s="3"><v>5<\/v><\/c>/);
+  // La declaración jurada (columna N, plantilla de diciembre 2026): por defecto, ferretería.
+  assert.match(f2, /<c r="N2" s="1" t="inlineStr"><is><t>HERRAMIENTAS \/ FERRETERÍA \(USO PERSONAL\)<\/t><\/is><\/c>/);
   assert.doesNotMatch(f2, /70503353/); // el ejemplo de Shalom ya no está
   const f3 = fila(3);
   assert.match(f3, /<t>AGUAS VERDES<\/t>/);
   assert.match(f3, /<c r="L3" s="3"><v>2<\/v><\/c>/);
+  assert.match(f3, /<t>ROPA \(USO PERSONAL\)<\/t>/);
   assert.match(fila(4), /<c r="A4" s="4"\/>/); // lo demás queda vacío
   // Sigue siendo un XML que abre: mismas filas que antes.
   assert.equal((llena.match(/<row /g) ?? []).length, (hoja.match(/<row /g) ?? []).length);
