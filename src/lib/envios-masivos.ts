@@ -101,7 +101,25 @@ export function sugerirAgencia(texto: string, agencias: readonly string[]): Suge
   };
 }
 
-export type FilaShalom = { documento: string; telefono: string; destino: string; caja: CajaShalom; cantidad?: number };
+/**
+ * La "DECLARACIÓN JURADA" que pide la plantilla de Shalom desde diciembre de
+ * 2026 (columna N): una de estas opciones, tal cual.
+ */
+export const DECLARACIONES_SHALOM = [
+  "DOCUMENTOS (USO PERSONAL)",
+  "ROPA (USO PERSONAL)",
+  "ELECTRODOMÉSTICOS (USO PERSONAL)",
+  "CALZADO (USO PERSONAL)",
+  "REPUESTOS (USO PERSONAL)",
+  "JUGUETES (USO PERSONAL)",
+  "COSMÉTICOS / BISUTERÍA (USO PERSONAL)",
+  "HERRAMIENTAS / FERRETERÍA (USO PERSONAL)",
+] as const;
+
+/** Productos de limpieza: lo más cercano de la lista de Shalom. */
+export const DECLARACION_SHALOM_POR_DEFECTO = "HERRAMIENTAS / FERRETERÍA (USO PERSONAL)";
+
+export type FilaShalom = { documento: string; telefono: string; destino: string; caja: CajaShalom; cantidad?: number; declaracion?: string };
 
 /** Lo que le falta a una fila para que Shalom la acepte. Vacío = está bien. */
 export function problemasDeFilaShalom(fila: FilaShalom, agencias: readonly string[]): string[] {
@@ -176,6 +194,7 @@ export function llenarHojaShalom(hojaXml: string, filas: FilaShalom[]): string {
       K: medidas.largo,
       L: medidas.peso,
       M: fila.cantidad ?? 1,
+      N: fila.declaracion || DECLARACION_SHALOM_POR_DEFECTO,
     };
     let nueva = filaXml;
     for (const [col, valor] of Object.entries(valores)) nueva = ponerCelda(nueva, `${col}${r}`, valor);
