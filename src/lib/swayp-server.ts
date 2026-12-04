@@ -214,7 +214,7 @@ function ultimoHorario(ahora: Date): number {
 }
 
 export type ResultadoEstadosSwayp =
-  | { ok: true; omitido?: string; guias: number; encontrados: number; actualizados: number }
+  | { ok: true; omitido?: string; guias: number; encontrados: number; actualizados: number; consultadas?: number; aviso?: string }
   | { ok: false; error: string };
 
 /**
@@ -248,6 +248,11 @@ export async function actualizarEstadosSwayp(supabase: SupabaseClient, forzar = 
     const identidades: Record<string, string>[] = [...(ruc ? [{ id: ruc }] : []), { email: v.email }];
     let identidad = identidades[0];
     const crudas: Record<string, unknown>[] = [];
+    // 1) El listado de guías por fechas: encuentra también los pedidos que se
+    // mandaron con el Excel (sin guía en el CRM). Si Swayp no lo permite, se
+    // sigue con la consulta guía por guía.
+    let errorListado: string | null = null;
+    try {
     for (let pagina = 1; pagina <= 20; pagina++) {
       const pedir = (quien: Record<string, string>) =>
         fetch(`${base}/v2/guias/dates`, {
@@ -283,18 +288,71 @@ export async function actualizarEstadosSwayp(supabase: SupabaseClient, forzar = 
       crudas.push(...items);
       if (items.length < 200 || !hayMasPaginas(json, pagina)) break;
     }
+    } catch (error) {
+      errorListado = error instanceof Error ? error.message : String(error);
+    }
     const guias = crudas.map(leerGuiaSwayp).filter((g) => g.guia && g.codigo);
 
-    const { encontrados, actualizados } = await aplicarGuiasSwayp(supabase, workspace.id, guias, { diasAtras: DIAS_SWAYP + 10 });
+    // 2) Guía por guía: los pedidos que ya tienen guía (creada desde el CRM) y
+    // todavía no terminaron. No depende del listado.
+    const vistas = new Set(guias.map((g) => g.guia));
+    const { data: abiertos } = await supabase
+      .from("pedidos")
+      .select("guia_swayp")
+      .eq("workspace_id", workspace.id)
+      .not("guia_swayp", "is", null)
+      .gte("fecha_registro", fecha(new Date(ahora.getTime() - 45 * 24 * 60 * 60 * 1000)))
+      .not("estado", "in", "(ENTREGADO,RECHAZADO,DEPURADO)")
+      .order("fecha_registro", { ascending: false })
+      .limit(300);
+    const porConsultar = [...new Set(((abiertos ?? []) as { guia_swayp: string }[]).map((p) => String(p.guia_swayp)))].filter((g) => !vistas.has(g));
+    let consultadas = 0;
+    let errorGuia: string | null = null;
+    const inicio = Date.now();
+    for (let i = 0; i < porConsultar.length && Date.now() - inicio < 40_000; i += 5) {
+      const tanda = porConsultar.slice(i, i + 5);
+      const respuestas = await Promise.all(
+        tanda.map(async (guia) => {
+          const respuesta = await fetch(`${base}/v2/guias/${encodeURIComponent(guia)}`, { headers, cache: "no-store" });
+          const texto = await respuesta.text();
+          if (!respuesta.ok) {
+            errorGuia = `Swayp respondió ${respuesta.status} al consultar la guía ${guia}: ${texto.slice(0, 160)}`;
+            return null;
+          }
+          const json = texto ? (JSON.parse(texto) as Record<string, unknown>) : {};
+          const datos = (json.data && typeof json.data === "object" ? json.data : json) as Record<string, unknown>;
+          const g = leerGuiaSwayp(datos);
+          return { ...g, guia: g.guia || guia };
+        }),
+      );
+      for (const g of respuestas) {
+        if (!g) continue;
+        consultadas += 1;
+        if (g.codigo || g.estado) guias.push(g);
+      }
+    }
 
+    if (!guias.length && errorListado && (porConsultar.length === 0 || consultadas === 0)) {
+      throw new Error(
+        porConsultar.length === 0
+          ? `${errorListado} Todavía no hay pedidos con guía creada desde el CRM para consultar uno por uno.`
+          : `${errorListado} ${errorGuia ?? ""}`.trim(),
+      );
+    }
+
+    const { encontrados, actualizados } = await aplicarGuiasSwayp(supabase, workspace.id, guias, { diasAtras: 45 });
+
+    const aviso = errorListado
+      ? `Swayp no permite el listado de guías ("negocio no asociado"), así que se consultaron ${consultadas} guía(s) una por una. Los pedidos enviados con el Excel (sin guía en el CRM) no se pueden actualizar así: usa "Cargar guías Swayp".`
+      : undefined;
     await supabase.from("sincronizaciones").update({ ultimo_error: null }).eq("clave", "swayp_estados");
     await anotarConexion(
       supabase,
       "SWAYP",
-      `Estados de Swayp: ${guias.length} guías de los últimos ${DIAS_SWAYP} días, ${encontrados} pedidos encontrados, ${actualizados} actualizados.`,
-      { nivel: "info", workspaceId: workspace.id },
+      `Estados de Swayp: ${guias.length} guías (${consultadas} consultadas una por una), ${encontrados} pedidos encontrados, ${actualizados} actualizados.${aviso ? ` ${aviso}` : ""}`,
+      { nivel: aviso ? "aviso" : "info", workspaceId: workspace.id },
     );
-    return { ok: true, guias: guias.length, encontrados, actualizados };
+    return { ok: true, guias: guias.length, encontrados, actualizados, consultadas, aviso };
   } catch (error) {
     const mensaje = error instanceof Error ? error.message : String(error);
     console.error("[swayp estados]", mensaje);

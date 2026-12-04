@@ -4346,7 +4346,12 @@ export async function actualizarSwaypAhora(): Promise<{ ok: true; mensaje: strin
     const r = await actualizarEstadosSwayp(getSupabaseAdmin(), true);
     if (!r.ok) return { ok: false, error: `No se pudo consultar Swayp: ${r.error}` };
     if (r.omitido === "sin conexión") return { ok: false, error: "Falta cargar el token, la URL base y el correo de Swayp en Configuración → Conexiones." };
-    return { ok: true, mensaje: `Swayp: ${r.guias} guías de los últimos 20 días, ${r.encontrados} pedidos encontrados, ${r.actualizados} actualizados.` };
+    return {
+      ok: true,
+      mensaje:
+        `Swayp: ${r.guias} guías revisadas${r.consultadas ? ` (${r.consultadas} consultadas una por una)` : ""}, ${r.encontrados} pedidos encontrados, ${r.actualizados} actualizados.` +
+        (r.aviso ? ` ${r.aviso}` : ""),
+    };
   } catch (error) {
     return { ok: false, error: `No se pudo consultar Swayp: ${error instanceof Error ? error.message : String(error)}` };
   }
