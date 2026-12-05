@@ -1,5 +1,6 @@
 "use client";
 
+import { trackingOlva, urlDeSeguimientoOlva } from "@/lib/olva";
 import { Download, History, Lock, Plus, ShieldAlert, Trash2, Undo2 } from "lucide-react";
 
 import { ticketShalomDePedido } from "@/app/actions";
@@ -867,6 +868,16 @@ function SeguimientoDeEnvio({
         {estadoCourier && <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs dark:bg-white/10">{estadoCourier}</span>}
         {guia && (
           <a href={urlDeSeguimientoSwayp(guia)} target="_blank" rel="noreferrer" className="text-xs font-semibold text-amber-700 underline dark:text-amber-300">
+            Ver seguimiento
+          </a>
+        )}
+        {!guia && /olva/i.test(pedido.courier ?? "") && trackingOlva(pedido.tracking) && (
+          <a
+            href={urlDeSeguimientoOlva(trackingOlva(pedido.tracking) as string)}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-semibold text-amber-700 underline dark:text-amber-300"
+          >
             Ver seguimiento
           </a>
         )}

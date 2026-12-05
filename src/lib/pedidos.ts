@@ -513,7 +513,7 @@ export type EstadoVisible = {
   /** Lo que se lee en la columna: el estado del courier tal cual, o el del CRM. */
   texto: string;
   /** De quién es ese estado: el courier o el CRM. */
-  courier: "SWAYP" | "SHALOM" | null;
+  courier: "SWAYP" | "SHALOM" | "OLVA" | null;
   /** Clases de color. */
   color: string;
 };
@@ -525,6 +525,9 @@ const PROBLEMA_COURIER = /novedad|revisi|cancel|indemniz|devoluc|devuelto|rechaz
 
 /** Los estados de Shalom tal como se guardan (la etiqueta en mayúsculas). */
 export const ESTADOS_SHALOM = ["EN ORIGEN", "EN TRÁNSITO", "EN REPARTO", "EN DESTINO", "ENTREGADO", "DEVUELTO"] as const;
+
+/** Los estados de Olva (se guardan en la misma columna, `estado_shalom`). Igual que `ESTADOS_OLVA` de olva.ts. */
+export const ESTADOS_DE_OLVA = ["EN ORIGEN", "EN TRÁNSITO", "EN REPARTO", "LISTO PARA RECOJO", "ENTREGADO", "DEVUELTO"] as const;
 
 /** Los estados de una guía de Swayp, en el orden del recorrido. Igual que `ESTADOS_SWAYP` de swayp.ts. */
 export const ESTADOS_DE_SWAYP = [
@@ -544,13 +547,14 @@ const C = {
 };
 
 /** El color de cada estado del courier, parecido al de su propio panel. */
-export function colorDeCourier(courier: "SWAYP" | "SHALOM", texto: string): string {
+export function colorDeCourier(courier: "SWAYP" | "SHALOM" | "OLVA", texto: string): string {
   const t = texto
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
-  if (courier === "SHALOM") {
+  if (courier === "SHALOM" || courier === "OLVA") {
     if (t.includes("origen")) return C.ambar;
+    if (t.includes("recojo")) return C.lila;
     if (t.includes("transito") || t.includes("reparto")) return C.celeste;
     if (t.includes("destino")) return C.lila;
   } else {
@@ -569,33 +573,41 @@ export function colorDeCourier(courier: "SWAYP" | "SHALOM", texto: string): stri
 /** Prefijos del filtro de estado para los estados de los couriers. */
 export const FILTRO_SHALOM = "Shalom · ";
 export const FILTRO_SWAYP = "Swayp · ";
+export const FILTRO_OLVA = "Olva · ";
 
-/** Las opciones del filtro "Estado": las del CRM y, debajo, las de Shalom y Swayp. */
+/** Las opciones del filtro "Estado": las del CRM y, debajo, las de Shalom, Olva y Swayp. */
 export const OPCIONES_FILTRO_ESTADO: string[] = [
   ...ESTADOS,
   ...ESTADOS_SHALOM.map((e) => `${FILTRO_SHALOM}${e}`),
+  ...ESTADOS_DE_OLVA.map((e) => `${FILTRO_OLVA}${e}`),
   ...ESTADOS_DE_SWAYP.map((e) => `${FILTRO_SWAYP}${e}`),
 ];
 
-/** Separa lo elegido en el filtro por columna: estado del CRM, de Shalom y de Swayp. */
-export function separarFiltroEstado(valores: string[]): { crm: string[]; shalom: string[]; swayp: string[] } {
+export type FiltroEstado = { crm: string[]; shalom: string[]; swayp: string[]; olva?: string[] };
+
+/** Separa lo elegido en el filtro por columna: estado del CRM, de Shalom, de Olva y de Swayp. */
+export function separarFiltroEstado(valores: string[]): Required<FiltroEstado> {
   const crm: string[] = [];
   const shalom: string[] = [];
   const swayp: string[] = [];
+  const olva: string[] = [];
   for (const v of valores) {
     if (v.startsWith(FILTRO_SHALOM)) shalom.push(v.slice(FILTRO_SHALOM.length));
     else if (v.startsWith(FILTRO_SWAYP)) swayp.push(v.slice(FILTRO_SWAYP.length));
+    else if (v.startsWith(FILTRO_OLVA)) olva.push(v.slice(FILTRO_OLVA.length));
     else crm.push(v);
   }
-  return { crm, shalom, swayp };
+  return { crm, shalom, swayp, olva };
 }
 
 /** El filtro `or` de PostgREST para esas tres columnas (los valores van entre comillas). */
-export function filtroOrDeEstado(f: { crm: string[]; shalom: string[]; swayp: string[] }): string {
+export function filtroOrDeEstado(f: FiltroEstado): string {
   const lista = (vs: string[]) => vs.map((v) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",");
   return [
     f.crm.length ? `estado.in.(${lista(f.crm)})` : "",
-    f.shalom.length ? `estado_shalom.in.(${lista(f.shalom)})` : "",
+    // Shalom y Olva guardan su estado en la misma columna: se separan por courier.
+    f.shalom.length ? `and(estado_shalom.in.(${lista(f.shalom)}),courier.not.ilike.*olva*)` : "",
+    f.olva?.length ? `and(estado_shalom.in.(${lista(f.olva)}),courier.ilike.*olva*)` : "",
     f.swayp.length ? `and(estado_swayp.in.(${lista(f.swayp)}),guia_swayp.not.is.null)` : "",
   ]
     .filter(Boolean)
@@ -610,11 +622,12 @@ export function filtroOrDeEstado(f: { crm: string[]; shalom: string[]; swayp: st
  * El estado del CRM sigue por dentro para filtros, Analítica y entregados.
  */
 export function estadoVisible(
-  p: Pick<Pedido, "estado" | "tracking" | "estado_shalom"> & { estado_swayp?: string | null; guia_swayp?: string | null },
+  p: Pick<Pedido, "estado" | "tracking" | "estado_shalom"> & { estado_swayp?: string | null; guia_swayp?: string | null; courier?: string | null },
 ): EstadoVisible {
   const swayp = (p.estado_swayp ?? "").trim();
   const shalom = (p.estado_shalom ?? "").trim();
-  const courier: EstadoVisible["courier"] = swayp && p.guia_swayp ? "SWAYP" : shalom ? "SHALOM" : null;
+  const deProvincia = /olva/i.test(p.courier ?? "") ? "OLVA" : "SHALOM";
+  const courier: EstadoVisible["courier"] = swayp && p.guia_swayp ? "SWAYP" : shalom ? deProvincia : null;
   const colorCrm = esEstado(p.estado) ? ESTADO_COLORES[p.estado] : ESTADO_COLORES.NC;
 
   // Los estados finales del CRM mandan: lo decidió el courier o el administrador.

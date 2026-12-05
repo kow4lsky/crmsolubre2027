@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import { actualizarFlujosDiario, sincronizarFlujos, sincronizarLlamadas } from "@/lib/flujos-server";
 import { actualizarEstadosShalom, mantenerSesionShalom } from "@/lib/shalom-server";
+import { actualizarEstadosOlva } from "@/lib/olva-server";
 import { actualizarEstadosSwayp } from "@/lib/swayp-server";
 import { avisarLlamadas } from "@/lib/llamadas-server";
 import { avisarTareasVencidas } from "@/lib/tareas-server";
@@ -61,7 +62,8 @@ async function correr(request: NextRequest) {
   // Y el estado de los envíos de Shalom, cada 12 horas (y su sesión, viva cada 20 minutos).
   // Y los leads del día para Llamadas, cada 5 minutos.
   // Y los estados de Swayp a las 9 a. m. y a las 4 p. m.
-  const [tareas, llamadas, flujos, flujosDiario, shalom, shalomSesion, leadsDelDia, swayp] = await Promise.all([
+  // Y los de Olva, cada 12 horas, de su página pública de seguimiento.
+  const [tareas, llamadas, flujos, flujosDiario, shalom, shalomSesion, leadsDelDia, swayp, olva] = await Promise.all([
     avisarTareasVencidas(supabase),
     avisarLlamadas(supabase),
     sincronizarFlujos(supabase),
@@ -70,9 +72,10 @@ async function correr(request: NextRequest) {
     mantenerSesionShalom(supabase),
     sincronizarLlamadas(supabase),
     actualizarEstadosSwayp(supabase),
+    actualizarEstadosOlva(supabase),
   ]);
 
-  console.log("[cron] vuelta:", JSON.stringify({ tareas, llamadas, flujos, flujosDiario, shalom, shalomSesion, leadsDelDia, swayp }));
+  console.log("[cron] vuelta:", JSON.stringify({ tareas, llamadas, flujos, flujosDiario, shalom, shalomSesion, leadsDelDia, swayp, olva }));
 
   return NextResponse.json({ ok: true, tareas, llamadas, flujos, flujosDiario, shalom });
 }
