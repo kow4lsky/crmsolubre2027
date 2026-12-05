@@ -4554,7 +4554,7 @@ export async function enviarSmsAPedidos(input: {
   const ids = (input.pedidoIds ?? []).filter((id) => ES_UUID.test(String(id))).slice(0, 20);
   if (ids.length === 0) return { ok: false, error: "No hay pedidos para enviar." };
 
-  const { COLUMNAS_PEDIDO_SMS, datosDelPedido, esCelularValido, normalizarNumero, renderizar } = await import("@/lib/sms");
+  const { COLUMNAS_PEDIDO_SMS, datosDelPedido, esCelularValido, mensajeFinal, normalizarNumero } = await import("@/lib/sms");
   const { conexionSms, enviarSmsGateway } = await import("@/lib/sms-server");
   const conexion = await conexionSms();
   if (!conexion.ok) return { ok: false, error: conexion.error };
@@ -4589,7 +4589,7 @@ export async function enviarSmsAPedidos(input: {
       const celular = normalizarNumero(p.celular);
       if (yaRecibieron.has(p.id)) return { codigo: p.codigo, celular, ok: false, detalle: "Omitido: ya recibió un SMS hoy." };
       if (!esCelularValido(celular)) return { codigo: p.codigo, celular, ok: false, detalle: "Omitido: el celular no es válido." };
-      const mensaje = renderizar(plantilla, datosDelPedido(p));
+      const mensaje = mensajeFinal(plantilla, datosDelPedido(p));
       const envio = await enviarSmsGateway(conexion, celular, mensaje);
       await admin.from("sms_envios").insert({
         workspace_id: scope.workspaceId,
@@ -4624,10 +4624,10 @@ export async function enviarSmsAPedidos(input: {
 export async function enviarSmsDePrueba(numero: string, mensaje: string): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
   const scope = await scopeDeSms();
   if (!scope.ok) return { ok: false, error: scope.error };
-  const { esCelularValido, normalizarNumero } = await import("@/lib/sms");
+  const { aTextoSms, esCelularValido, normalizarNumero } = await import("@/lib/sms");
   const celular = normalizarNumero(numero);
   if (!esCelularValido(celular)) return { ok: false, error: "Escribe un celular válido de 9 dígitos." };
-  const texto = String(mensaje ?? "").trim().slice(0, 1000);
+  const texto = aTextoSms(String(mensaje ?? "").trim().slice(0, 1000));
   if (!texto) return { ok: false, error: "El mensaje está vacío." };
   const { conexionSms, enviarSmsGateway } = await import("@/lib/sms-server");
   const conexion = await conexionSms();

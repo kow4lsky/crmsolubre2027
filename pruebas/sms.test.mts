@@ -92,3 +92,19 @@ test("estima el tiempo a 4,5 minutos por mensaje", () => {
   assert.equal(tiempoEstimado(41), "3 h");
   assert.equal(tiempoEstimado(50), "3 h 41 min");
 });
+
+test("quita las tildes que parten el SMS, deja ñ y é", async () => {
+  const { aTextoSms, mensajeFinal } = await import("../src/lib/sms.ts");
+  assert.equal(aTextoSms("Hola María, tu pedido está EN TRÁNSITO"), "Hola Maria, tu pedido esta EN TRANSITO");
+  assert.equal(aTextoSms("Señor José Núñez"), "Señor José Nuñez");
+  assert.equal(aTextoSms("“Hola” – ok…"), '"Hola" - ok...');
+  // Un emoji se deja: el contador avisa.
+  assert.equal(aTextoSms("Hola 😀"), "Hola 😀");
+  const texto = mensajeFinal("Hola! {CLIENTE}, tu pedido ya está EN TRÁNSITO. Tracking: {TRACKING}", {
+    CLIENTE: "Ramírez Gómez",
+    TRACKING: "106619231 - H7K7",
+  });
+  assert.equal(texto, "Hola! Ramirez Gomez, tu pedido ya esta EN TRANSITO. Tracking: 106619231 - H7K7");
+  assert.equal(infoSms(texto).unicode, false);
+  assert.equal(infoSms(texto).partes, 1);
+});

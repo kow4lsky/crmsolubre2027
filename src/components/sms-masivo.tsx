@@ -8,13 +8,14 @@ import { BOTON_SECUNDARIO } from "@/components/pedidos-ui";
 import { INPUT_CLASS, PRIMARY_BUTTON_CLASS } from "@/components/ui";
 import type { Pedido } from "@/lib/pedidos";
 import {
+  aTextoSms,
   datosDelPedido,
   esCelularValido,
   etiquetaEstadoSms,
   infoSms,
   normalizarNumero,
   PLANTILLAS_SMS_POR_DEFECTO,
-  renderizar,
+  mensajeFinal,
   resumirLote,
   tiempoEstimado,
   VARIABLES_SMS,
@@ -183,7 +184,7 @@ export function SmsMasivo({
     () =>
       pedidos.map((p) => {
         const celular = normalizarNumero(p.celular);
-        const mensaje = renderizar(texto, datosDelPedido(p));
+        const mensaje = mensajeFinal(texto, datosDelPedido(p));
         const motivo = !esCelularValido(celular) ? "Celular no válido" : !repetir && yaHoy.has(p.id) ? "Ya recibió un SMS hoy" : null;
         return { pedido: p, celular, mensaje, motivo };
       }),
@@ -191,14 +192,14 @@ export function SmsMasivo({
   );
   const aEnviar = destinatarios.filter((d) => !d.motivo);
   const omitidos = destinatarios.length - aEnviar.length;
-  const masLargo = destinatarios.reduce((largo, d) => (d.mensaje.length > largo.length ? d.mensaje : largo), texto);
+  const masLargo = destinatarios.reduce((largo, d) => (d.mensaje.length > largo.length ? d.mensaje : largo), aTextoSms(texto));
   const info = infoSms(masLargo);
   const desconocidas = variablesDesconocidas(texto);
 
   const probar = async () => {
     setError(null);
     setProbando(true);
-    const r = await enviarSmsDePrueba(numeroPrueba, destinatarios[0]?.mensaje ?? texto);
+    const r = await enviarSmsDePrueba(numeroPrueba, destinatarios[0]?.mensaje ?? aTextoSms(texto));
     setProbando(false);
     if (r.ok) onNotice(r.mensaje);
     else setError(r.error);
@@ -364,7 +365,7 @@ export function SmsMasivo({
                   </p>
                   {info.unicode && (
                     <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                      El límite bajó de 160 a 70 por estos caracteres: {info.raros.slice(0, 12).join(" ")}. Quítalos (por ejemplo, las tildes) para usar los 160.
+                      El límite bajó de 160 a 70 por estos caracteres: {info.raros.slice(0, 12).join(" ")}. Quítalos (por ejemplo, los emojis) para usar los 160. Las tildes se quitan solas al enviar.
                     </p>
                   )}
                   {desconocidas.length > 0 && (
