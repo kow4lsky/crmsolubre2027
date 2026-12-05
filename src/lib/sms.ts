@@ -119,6 +119,31 @@ const GSM = new Set(
 );
 const GSM_DOBLE = new Set("^{}\\[~]|€");
 
+const REEMPLAZOS: Record<string, string> = { "“": '"', "”": '"', "‘": "'", "’": "'", "–": "-", "—": "-", "…": "...", "\u00a0": " " };
+
+/**
+ * Deja el texto en el alfabeto normal de los SMS: quita las tildes que no
+ * entran (Á, í, ó, ú…) y cambia comillas curvas y guiones largos. Así cada
+ * mensaje entra en un solo SMS de 160: con una tilde así, el SMS pasa a
+ * Unicode, se parte en dos, y algunas líneas prepago lo rechazan.
+ * La ñ, la é y otras letras que sí entran se dejan igual. Los emojis también.
+ */
+export function aTextoSms(mensaje: string): string {
+  return [...mensaje]
+    .map((c) => {
+      if (GSM.has(c) || GSM_DOBLE.has(c)) return c;
+      if (REEMPLAZOS[c]) return REEMPLAZOS[c];
+      const base = c.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      return base && [...base].every((b) => GSM.has(b)) ? base : c;
+    })
+    .join("");
+}
+
+/** El mensaje tal como sale: con los datos del pedido y sin tildes que lo partan. */
+export function mensajeFinal(plantilla: string, datos: Record<string, string>): string {
+  return aTextoSms(renderizar(plantilla, datos));
+}
+
 export type InfoSms = { caracteres: number; limite: number; partes: number; unicode: boolean; raros: string[] };
 
 /** Cuántos caracteres usa, el límite por SMS y en cuántos SMS se parte. */
