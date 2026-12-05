@@ -208,7 +208,7 @@ export function PedidosPanel({
         if (filtros.estado.length) {
           // Estados del CRM, de Shalom y de Swayp: cualquiera de los elegidos.
           const partes = separarFiltroEstado(filtros.estado);
-          consulta = partes.shalom.length || partes.swayp.length ? consulta.or(filtroOrDeEstado(partes)) : consulta.in("estado", partes.crm);
+          consulta = partes.shalom.length || partes.swayp.length || partes.olva.length ? consulta.or(filtroOrDeEstado(partes)) : consulta.in("estado", partes.crm);
         }
         else if (!filtros.verDepurados && !termino) consulta = consulta.neq("estado", "DEPURADO");
         if (filtros.asesor.length) consulta = consulta.in("asesor", filtros.asesor);
@@ -388,10 +388,10 @@ export function PedidosPanel({
               if (r.ok) recargar();
             }}
             className={`${BOTON_SECUNDARIO} h-11`}
-            title="Trae de Shalom PRO el estado de los envíos (se hace solo cada 12 horas)"
+            title="Trae de Shalom PRO y del seguimiento de Olva el estado de los envíos (se hace solo cada 12 horas)"
           >
             <Truck className={`size-4 ${actualizandoShalom ? "animate-pulse" : ""}`} />
-            <span className="hidden sm:inline">Actualizar Shalom</span>
+            <span className="hidden sm:inline">Actualizar Shalom y Olva</span>
           </button>
         )}
         {puedeReporte && (

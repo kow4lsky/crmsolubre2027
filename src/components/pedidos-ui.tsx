@@ -36,7 +36,7 @@ export function EstadoUnico({ pedido }: { pedido: Parameters<typeof estadoVisibl
   const v = estadoVisible(pedido);
   return (
     <span
-      title={v.courier ? `Estado de ${v.courier === "SWAYP" ? "Swayp" : "Shalom"}. En el CRM: ${pedido.estado}` : undefined}
+      title={v.courier ? `Estado de ${v.courier === "SWAYP" ? "Swayp" : v.courier === "OLVA" ? "Olva" : "Shalom"}. En el CRM: ${pedido.estado}` : undefined}
       className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${v.color}`}
     >
       {v.courier && <span className="text-[9px] font-bold tracking-wide opacity-70">{v.courier}</span>}

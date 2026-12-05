@@ -259,9 +259,17 @@ test("estado: colores de los couriers y filtro por estado de Shalom y Swayp", as
   assert.ok(OPCIONES_FILTRO_ESTADO.includes("Shalom · EN ORIGEN"));
   assert.ok(OPCIONES_FILTRO_ESTADO.includes("Swayp · Por recolectar"));
   const partes = separarFiltroEstado(["CONFIRMADO", "Shalom · EN ORIGEN", "Swayp · Por recolectar"]);
-  assert.deepEqual(partes, { crm: ["CONFIRMADO"], shalom: ["EN ORIGEN"], swayp: ["Por recolectar"] });
+  assert.deepEqual(partes, { crm: ["CONFIRMADO"], shalom: ["EN ORIGEN"], swayp: ["Por recolectar"], olva: [] });
   assert.equal(
     filtroOrDeEstado(partes),
-    'estado.in.("CONFIRMADO"),estado_shalom.in.("EN ORIGEN"),and(estado_swayp.in.("Por recolectar"),guia_swayp.not.is.null)',
+    'estado.in.("CONFIRMADO"),and(estado_shalom.in.("EN ORIGEN"),courier.not.ilike.*olva*),and(estado_swayp.in.("Por recolectar"),guia_swayp.not.is.null)',
   );
+  assert.ok(OPCIONES_FILTRO_ESTADO.includes("Olva · LISTO PARA RECOJO"));
+  assert.equal(
+    filtroOrDeEstado(separarFiltroEstado(["Olva · LISTO PARA RECOJO"])),
+    'and(estado_shalom.in.("LISTO PARA RECOJO"),courier.ilike.*olva*)',
+  );
+  const olva = estadoVisible({ estado: "EN OFICINA", tracking: "3248741-26", estado_shalom: "LISTO PARA RECOJO", courier: "Olva" });
+  assert.deepEqual([olva.texto, olva.courier], ["LISTO PARA RECOJO", "OLVA"]);
+  assert.match(olva.color, /violet/);
 });

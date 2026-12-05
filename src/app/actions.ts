@@ -4434,6 +4434,16 @@ export async function actualizarShalomAhora(): Promise<{ ok: true; mensaje: stri
 }
 
 async function actualizarShalom(): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
+  // Shalom y Olva a la vez: el botón es uno solo.
+  const { actualizarEstadosOlva } = await import("@/lib/olva-server");
+  const [shalom, olva] = await Promise.all([actualizarSoloShalom(), actualizarEstadosOlva(getSupabaseAdmin(), true)]);
+  const textoOlva = olva.ok ? `Olva: ${olva.actualizados} de ${olva.revisados} envíos cambiaron de estado.${olva.resumen ? ` ${olva.resumen}` : ""}` : olva.error;
+  const textoShalom = shalom.ok ? shalom.mensaje : `Shalom: ${shalom.error}`;
+  if (!shalom.ok && !olva.ok) return { ok: false, error: `${textoShalom} ${textoOlva}` };
+  return { ok: true, mensaje: `${textoShalom} ${textoOlva}` };
+}
+
+async function actualizarSoloShalom(): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
   const { actualizarEstadosShalom, mantenerSesionShalom } = await import("@/lib/shalom-server");
   // Primero se confirma que la sesión de Shalom PRO está abierta.
   const sesion = await mantenerSesionShalom(getSupabaseAdmin(), true);
