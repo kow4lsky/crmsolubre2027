@@ -4688,3 +4688,238 @@ export async function estadoDeLoteSms(lote: string): Promise<{ ok: true; filas: 
     filas: filas.map((f) => ({ codigo: String(f.pedido_codigo ?? ""), celular: String(f.celular), estado: String(f.estado), detalle: f.detalle ? String(f.detalle) : null })),
   };
 }
+
+/* -------------------------------------------------------------------- pagos */
+
+type PagoConEnlace = import("@/lib/pagos").Pago & { enlace: string | null };
+
+async function conEnlaces(pagos: import("@/lib/pagos").Pago[]): Promise<PagoConEnlace[]> {
+  const { enlacesDeComprobantes } = await import("@/lib/supabase/storage");
+  const enlaces = await enlacesDeComprobantes(pagos.map((p) => p.captura ?? "")).catch(() => ({}) as Record<string, string>);
+  return pagos.map((p) => ({ ...p, monto: Number(p.monto), enlace: p.captura ? (enlaces[p.captura] ?? null) : null }));
+}
+
+async function pagoPorOperacion(workspaceId: string, numero: string) {
+  const { COLUMNAS_PAGO, normalizarOperacion } = await import("@/lib/pagos");
+  const norm = normalizarOperacion(numero);
+  if (norm.length < 3) return null;
+  const { data } = await getSupabaseAdmin()
+    .from("pedido_pagos")
+    .select(COLUMNAS_PAGO)
+    .eq("workspace_id", workspaceId)
+    .eq("numero_norm", norm)
+    .maybeSingle();
+  return (data as import("@/lib/pagos").Pago | null) ?? null;
+}
+
+const MIMES_IMAGEN: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+/** Lee la captura con la IA. Avisa si ese número ya se registró. */
+export async function leerComprobante(
+  base64: string,
+  mime: string,
+): Promise<{ ok: true; datos: import("@/lib/pagos").DatosDeComprobante; duplicado: string | null } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!MIMES_IMAGEN[mime]) return { ok: false, error: "La captura tiene que ser una imagen (JPG, PNG o WEBP)." };
+  if (!base64 || base64.length > 11_000_000) return { ok: false, error: "La captura pesa demasiado." };
+  const { leerComprobanteConIA } = await import("@/lib/openai-server");
+  const r = await leerComprobanteConIA(base64, mime);
+  if (!r.ok) return { ok: false, error: `No se pudo leer la captura: ${r.error}` };
+  const { leerDatosDeComprobante, mensajeDeDuplicado } = await import("@/lib/pagos");
+  const datos = leerDatosDeComprobante(r.datos);
+  const previo = datos.numero_operacion ? await pagoPorOperacion(scope.workspaceId, datos.numero_operacion) : null;
+  return { ok: true, datos, duplicado: previo ? mensajeDeDuplicado(previo) : null };
+}
+
+export async function registrarPago(input: {
+  pedidoId: string;
+  metodo: string;
+  numero: string;
+  monto: number;
+  fechaPago: string | null;
+  titular: string;
+  destinatario: string;
+  nota: string;
+  capturaBase64: string | null;
+  capturaMime: string | null;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { esMetodoPago, mensajeDeDuplicado, normalizarOperacion } = await import("@/lib/pagos");
+  if (!esMetodoPago(input.metodo)) return { ok: false, error: "Elige el medio de pago." };
+  const numero = String(input.numero ?? "").trim().slice(0, 40);
+  if (normalizarOperacion(numero).length < 3) return { ok: false, error: "Escribe el N° de operación del comprobante." };
+  const monto = Math.round(Number(input.monto) * 100) / 100;
+  if (!Number.isFinite(monto) || monto <= 0) return { ok: false, error: "Escribe el monto pagado." };
+
+  // Con la sesión de la persona: sólo un pedido que ella puede ver.
+  const { data: pedido } = await scope.supabase
+    .from("pedidos")
+    .select("id, codigo, cliente")
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", input.pedidoId)
+    .maybeSingle();
+  if (!pedido) return { ok: false, error: "No se encontró el pedido." };
+
+  const previo = await pagoPorOperacion(scope.workspaceId, numero);
+  if (previo) return { ok: false, error: mensajeDeDuplicado(previo) };
+
+  let captura: string | null = null;
+  if (input.capturaBase64 && input.capturaMime) {
+    const extension = MIMES_IMAGEN[input.capturaMime];
+    if (!extension) return { ok: false, error: "La captura tiene que ser una imagen (JPG, PNG o WEBP)." };
+    const { subirComprobante } = await import("@/lib/supabase/storage");
+    const subida = await subirComprobante({
+      workspaceId: scope.workspaceId,
+      bytes: Uint8Array.from(Buffer.from(input.capturaBase64, "base64")),
+      contentType: input.capturaMime,
+      extension,
+    });
+    if (!subida.ok) return { ok: false, error: subida.error };
+    captura = subida.path;
+  }
+
+  const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+  const usuario = typeof alias === "string" && alias ? alias : null;
+  const fecha = input.fechaPago && !Number.isNaN(new Date(input.fechaPago).getTime()) ? new Date(input.fechaPago).toISOString() : null;
+  const admin = getSupabaseAdmin();
+  const { error } = await admin.from("pedido_pagos").insert({
+    workspace_id: scope.workspaceId,
+    pedido_id: pedido.id,
+    pedido_codigo: pedido.codigo,
+    cliente: pedido.cliente,
+    metodo: input.metodo,
+    numero_operacion: numero,
+    monto,
+    fecha_pago: fecha,
+    titular: String(input.titular ?? "").trim().slice(0, 120) || null,
+    destinatario: String(input.destinatario ?? "").trim().slice(0, 120) || null,
+    captura,
+    nota: String(input.nota ?? "").trim().slice(0, 300) || null,
+    usuario_id: scope.userId,
+    usuario,
+  });
+  if (error) {
+    // Dos personas registrando el mismo número a la vez: lo frena el índice único.
+    if (error.code === "23505") {
+      const ya = await pagoPorOperacion(scope.workspaceId, numero);
+      return { ok: false, error: ya ? mensajeDeDuplicado(ya) : "Ese N° de operación ya está registrado." };
+    }
+    if (/pedido_pagos/.test(error.message)) return { ok: false, error: "Falta correr el SQL de pagos (202612230001_pagos.sql) en Supabase." };
+    return { ok: false, error: error.message };
+  }
+  await admin.from("pedido_historial").insert({
+    pedido_id: pedido.id,
+    workspace_id: scope.workspaceId,
+    usuario_id: scope.userId,
+    usuario,
+    accion: "PAGO",
+    detalle: `Pago registrado: ${input.metodo} N° ${numero} por S/ ${monto.toFixed(2)}.`,
+  });
+  return { ok: true };
+}
+
+export async function pagosDelPedido(pedidoId: string): Promise<{ ok: true; pagos: PagoConEnlace[] } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { COLUMNAS_PAGO } = await import("@/lib/pagos");
+  const { data, error } = await scope.supabase
+    .from("pedido_pagos")
+    .select(COLUMNAS_PAGO)
+    .eq("workspace_id", scope.workspaceId)
+    .eq("pedido_id", pedidoId)
+    .order("created_at", { ascending: true });
+  if (error) return { ok: false, error: /pedido_pagos/.test(error.message) ? "Falta correr el SQL de pagos en Supabase." : error.message };
+  return { ok: true, pagos: await conEnlaces((data ?? []) as import("@/lib/pagos").Pago[]) };
+}
+
+/** "Verificar pago": cualquiera del equipo, por N° de operación. */
+export async function verificarOperacion(numero: string): Promise<{ ok: true; pago: PagoConEnlace | null } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { normalizarOperacion } = await import("@/lib/pagos");
+  if (normalizarOperacion(numero).length < 3) return { ok: false, error: "Escribe el N° de operación." };
+  const pago = await pagoPorOperacion(scope.workspaceId, numero);
+  return { ok: true, pago: pago ? (await conEnlaces([pago]))[0] : null };
+}
+
+export async function pagosPorRevisar(): Promise<{ ok: true; pagos: PagoConEnlace[] } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado revisan pagos." };
+  const { COLUMNAS_PAGO } = await import("@/lib/pagos");
+  const { data, error } = await getSupabaseAdmin()
+    .from("pedido_pagos")
+    .select(COLUMNAS_PAGO)
+    .eq("workspace_id", scope.workspaceId)
+    .eq("estado", "PENDIENTE")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, pagos: await conEnlaces((data ?? []) as import("@/lib/pagos").Pago[]) };
+}
+
+/** El administrador o el encargado marca el pago como visto en el banco, o lo rechaza. */
+export async function revisarPago(id: string, estado: "VERIFICADO" | "RECHAZADO" | "PENDIENTE", nota = ""): Promise<{ ok: true } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado revisan pagos." };
+  if (!["VERIFICADO", "RECHAZADO", "PENDIENTE"].includes(estado)) return { ok: false, error: "Estado inválido." };
+  const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+  const usuario = typeof alias === "string" && alias ? alias : null;
+  const admin = getSupabaseAdmin();
+  const cambios: Record<string, unknown> = {
+    estado,
+    revisado_por: estado === "PENDIENTE" ? null : usuario,
+    revisado_at: estado === "PENDIENTE" ? null : new Date().toISOString(),
+  };
+  if (nota.trim()) cambios.nota = nota.trim().slice(0, 300);
+  const { data, error } = await admin
+    .from("pedido_pagos")
+    .update(cambios)
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", id)
+    .select("pedido_id, numero_operacion, monto")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (data?.pedido_id) {
+    await admin.from("pedido_historial").insert({
+      pedido_id: data.pedido_id,
+      workspace_id: scope.workspaceId,
+      usuario_id: scope.userId,
+      usuario,
+      accion: "PAGO",
+      detalle: `Pago N° ${data.numero_operacion} (S/ ${Number(data.monto).toFixed(2)}): ${estado === "VERIFICADO" ? "verificado en el banco" : estado === "RECHAZADO" ? "rechazado" : "vuelve a por revisar"}${nota.trim() ? ` · ${nota.trim()}` : ""}.`,
+    });
+  }
+  return { ok: true };
+}
+
+/** Borra un pago mal cargado (sólo admin o encargado). Libera el N° de operación. */
+export async function borrarPago(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado pueden borrar un pago." };
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from("pedido_pagos")
+    .delete()
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", id)
+    .select("pedido_id, numero_operacion, monto")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (data?.pedido_id) {
+    const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+    await admin.from("pedido_historial").insert({
+      pedido_id: data.pedido_id,
+      workspace_id: scope.workspaceId,
+      usuario_id: scope.userId,
+      usuario: typeof alias === "string" && alias ? alias : null,
+      accion: "PAGO",
+      detalle: `Pago N° ${data.numero_operacion} (S/ ${Number(data.monto).toFixed(2)}) borrado.`,
+    });
+  }
+  return { ok: true };
+}
