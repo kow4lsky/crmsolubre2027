@@ -4518,3 +4518,163 @@ export async function buscarPedidosDeFlujos(): Promise<
       : `Sin ventas nuevas de la IA (se revisaron ${resultado.revisados} pedidos de Flujos).`,
   };
 }
+
+/* ---------------------------------------------------------------- SMS masivo */
+
+export type ResultadoSms = { codigo: string; celular: string; ok: boolean; detalle: string };
+
+const ES_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function scopeDeSms() {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return scope;
+  if (!["admin", "encargado"].includes(scope.rolVenta)) {
+    return { ok: false as const, error: "Solo el administrador o el encargado pueden enviar SMS." };
+  }
+  return scope;
+}
+
+/**
+ * "Enviar SMS": manda una tanda de pedidos (hasta 20) al celular. El panel la
+ * llama varias veces para mostrar la barra de avance. Sin `repetir`, salta a
+ * quien ya recibió un SMS en las últimas 20 horas.
+ */
+export async function enviarSmsAPedidos(input: {
+  lote: string;
+  pedidoIds: string[];
+  plantilla: string;
+  repetir: boolean;
+}): Promise<{ ok: true; resultados: ResultadoSms[] } | { ok: false; error: string }> {
+  const scope = await scopeDeSms();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const plantilla = String(input.plantilla ?? "").trim();
+  if (!plantilla) return { ok: false, error: "Escribe el mensaje." };
+  if (plantilla.length > 1000) return { ok: false, error: "El mensaje es demasiado largo." };
+  if (!ES_UUID.test(String(input.lote))) return { ok: false, error: "Lote inválido." };
+  const ids = (input.pedidoIds ?? []).filter((id) => ES_UUID.test(String(id))).slice(0, 20);
+  if (ids.length === 0) return { ok: false, error: "No hay pedidos para enviar." };
+
+  const { COLUMNAS_PEDIDO_SMS, datosDelPedido, esCelularValido, normalizarNumero, renderizar } = await import("@/lib/sms");
+  const { conexionSms, enviarSmsGateway } = await import("@/lib/sms-server");
+  const conexion = await conexionSms();
+  if (!conexion.ok) return { ok: false, error: conexion.error };
+
+  // Con la sesión de la persona: sólo pedidos que ella puede ver.
+  const { data: pedidos, error } = await scope.supabase
+    .from("pedidos")
+    .select(COLUMNAS_PEDIDO_SMS)
+    .eq("workspace_id", scope.workspaceId)
+    .in("id", ids);
+  if (error) return { ok: false, error: error.message };
+
+  const admin = getSupabaseAdmin();
+  const yaRecibieron = new Set<string>();
+  if (!input.repetir) {
+    const desde = new Date(Date.now() - 20 * 3600_000).toISOString();
+    const { data: previos } = await admin
+      .from("sms_envios")
+      .select("pedido_id")
+      .eq("workspace_id", scope.workspaceId)
+      .in("pedido_id", ids)
+      .neq("estado", "Failed")
+      .gte("created_at", desde);
+    for (const fila of previos ?? []) if (fila.pedido_id) yaRecibieron.add(String(fila.pedido_id));
+  }
+  const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+  const usuario = typeof alias === "string" && alias ? alias : null;
+
+  const resultados = await Promise.all(
+    (pedidos ?? []).map(async (fila): Promise<ResultadoSms> => {
+      const p = fila as unknown as import("@/lib/sms").PedidoParaSms;
+      const celular = normalizarNumero(p.celular);
+      if (yaRecibieron.has(p.id)) return { codigo: p.codigo, celular, ok: false, detalle: "Omitido: ya recibió un SMS hoy." };
+      if (!esCelularValido(celular)) return { codigo: p.codigo, celular, ok: false, detalle: "Omitido: el celular no es válido." };
+      const mensaje = renderizar(plantilla, datosDelPedido(p));
+      const envio = await enviarSmsGateway(conexion, celular, mensaje);
+      await admin.from("sms_envios").insert({
+        workspace_id: scope.workspaceId,
+        lote: input.lote,
+        pedido_id: p.id,
+        pedido_codigo: p.codigo,
+        celular,
+        mensaje,
+        gateway_id: envio.ok ? envio.id : null,
+        estado: envio.ok ? envio.estado : "Failed",
+        detalle: envio.ok ? null : envio.error,
+        usuario_id: scope.userId,
+        usuario,
+      });
+      if (envio.ok) {
+        await admin.from("pedido_historial").insert({
+          pedido_id: p.id,
+          workspace_id: scope.workspaceId,
+          usuario_id: scope.userId,
+          usuario,
+          accion: "SMS",
+          detalle: `SMS en cola del celular para ${celular}: ${mensaje}`.slice(0, 600),
+        });
+      }
+      return { codigo: p.codigo, celular, ok: envio.ok, detalle: envio.ok ? "En cola del celular" : envio.error };
+    }),
+  );
+  return { ok: true, resultados };
+}
+
+/** "Enviar prueba": el mensaje del primer pedido, a un número cualquiera. No queda en ningún pedido. */
+export async function enviarSmsDePrueba(numero: string, mensaje: string): Promise<{ ok: true; mensaje: string } | { ok: false; error: string }> {
+  const scope = await scopeDeSms();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { esCelularValido, normalizarNumero } = await import("@/lib/sms");
+  const celular = normalizarNumero(numero);
+  if (!esCelularValido(celular)) return { ok: false, error: "Escribe un celular válido de 9 dígitos." };
+  const texto = String(mensaje ?? "").trim().slice(0, 1000);
+  if (!texto) return { ok: false, error: "El mensaje está vacío." };
+  const { conexionSms, enviarSmsGateway } = await import("@/lib/sms-server");
+  const conexion = await conexionSms();
+  if (!conexion.ok) return { ok: false, error: conexion.error };
+  const envio = await enviarSmsGateway(conexion, celular, texto);
+  if (!envio.ok) return { ok: false, error: envio.error };
+  return { ok: true, mensaje: `Prueba en cola del celular para ${celular}. Llegará cuando el celular le toque enviarla.` };
+}
+
+export type FilaLoteSms = { codigo: string; celular: string; estado: string; detalle: string | null };
+
+/** El avance de un envío masivo: pregunta a la app por los que siguen pendientes. */
+export async function estadoDeLoteSms(lote: string): Promise<{ ok: true; filas: FilaLoteSms[] } | { ok: false; error: string }> {
+  const scope = await scopeDeSms();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!ES_UUID.test(String(lote))) return { ok: false, error: "Lote inválido." };
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from("sms_envios")
+    .select("id, pedido_codigo, celular, estado, detalle, gateway_id")
+    .eq("workspace_id", scope.workspaceId)
+    .eq("lote", lote)
+    .order("created_at", { ascending: true });
+  if (error) return { ok: false, error: error.message };
+  const filas = data ?? [];
+
+  const { estadoSmsFinal } = await import("@/lib/sms");
+  const pendientes = filas.filter((f) => f.gateway_id && !estadoSmsFinal(String(f.estado))).slice(0, 100);
+  if (pendientes.length) {
+    const { conexionSms, estadoSmsGateway } = await import("@/lib/sms-server");
+    const conexion = await conexionSms();
+    if (conexion.ok) {
+      for (let i = 0; i < pendientes.length; i += 10) {
+        await Promise.all(
+          pendientes.slice(i, i + 10).map(async (f) => {
+            const r = await estadoSmsGateway(conexion, String(f.gateway_id));
+            if (!r.ok || r.estado === f.estado) return;
+            f.estado = r.estado;
+            f.detalle = r.error;
+            await admin.from("sms_envios").update({ estado: r.estado, detalle: r.error, updated_at: new Date().toISOString() }).eq("id", f.id);
+          }),
+        );
+      }
+    }
+  }
+  return {
+    ok: true,
+    filas: filas.map((f) => ({ codigo: String(f.pedido_codigo ?? ""), celular: String(f.celular), estado: String(f.estado), detalle: f.detalle ? String(f.detalle) : null })),
+  };
+}

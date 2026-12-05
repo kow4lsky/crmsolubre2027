@@ -27,6 +27,7 @@ import { PedidoAjeno } from "@/components/pedido-ajeno";
 import { EnvioSwayp } from "@/components/envio-swayp";
 import { CuadroDeContacto } from "@/components/contacto-pedido";
 import { GuiasSwayp } from "@/components/guias-swayp";
+import { leerLoteSms, SmsMasivo, type LoteGuardado } from "@/components/sms-masivo";
 import { IndicadoresPedidos } from "@/components/indicadores-pedidos";
 import { PedidoForm } from "@/components/pedido-form";
 import { BOTON_SECUNDARIO, EstadoChip, EstadoUnico, descargar } from "@/components/pedidos-ui";
@@ -141,6 +142,12 @@ export function PedidosPanel({
   const [actualizandoSwayp, setActualizandoSwayp] = useState(false);
   const [verOlva, setVerOlva] = useState(false);
   const [verGuiasSwayp, setVerGuiasSwayp] = useState(false);
+  // El mini panel de SMS: los pedidos elegidos al abrirlo, o un envío en curso.
+  // Si quedó un envío en curso, el panel vuelve a aparecer (minimizado).
+  const [sms, setSms] = useState<{ pedidos: Pedido[]; lote: LoteGuardado | null; vez: number } | null>(() => {
+    const lote = puedeReporte && typeof window !== "undefined" ? leerLoteSms() : null;
+    return lote ? { pedidos: [], lote, vez: 0 } : null;
+  });
 
   // La búsqueda espera a que se deje de escribir: no una consulta por tecla.
   useEffect(() => {
@@ -495,7 +502,20 @@ export function PedidosPanel({
         {/* Asesores: Limpiar selección, los dos despachos y Enviar a Swayp. */}
         {puedeReporte && (
           <button type="button" disabled={!seleccion.size} onClick={exportarSms} className={BOTON_SECUNDARIO}>
-            SMS
+            SMS (Excel)
+          </button>
+        )}
+        {puedeReporte && (
+          <button
+            type="button"
+            disabled={!seleccion.size}
+            onClick={() => {
+              if (leerLoteSms() && !window.confirm("Hay un envío de SMS en curso. ¿Armar uno nuevo? El anterior sigue en el celular.")) return;
+              setSms((actual) => ({ pedidos: seleccionados, lote: null, vez: (actual?.vez ?? 0) + 1 }));
+            }}
+            className={BOTON_SECUNDARIO}
+          >
+            Enviar SMS
           </button>
         )}
         <button type="button" disabled={!seleccion.size} onClick={() => setDespacho("lima")} className={BOTON_SECUNDARIO}>
@@ -688,6 +708,16 @@ export function PedidosPanel({
       )}
 
       {verOlva && <EnvioOlva pedidos={seleccionados} onClose={() => setVerOlva(false)} onNotice={onNotice} />}
+      {sms && (
+        <SmsMasivo
+          key={sms.vez}
+          workspaceId={workspaceId}
+          pedidos={sms.pedidos}
+          loteInicial={sms.lote}
+          onClose={() => setSms(null)}
+          onNotice={onNotice}
+        />
+      )}
       {verGuiasSwayp && <GuiasSwayp onClose={() => setVerGuiasSwayp(false)} onNotice={onNotice} onAplicado={recargar} />}
 
       {verSwayp && (
