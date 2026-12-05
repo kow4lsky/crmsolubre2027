@@ -11,9 +11,9 @@
  * Módulo puro: lo usan el servidor y el panel, y lo prueba el runner de Node.
  */
 
-export type Integracion = "openai" | "ycloud" | "zernio" | "shopify" | "swayp" | "flujos" | "shalom";
+export type Integracion = "openai" | "ycloud" | "zernio" | "shopify" | "swayp" | "flujos" | "shalom" | "sms";
 
-export const INTEGRACIONES: Integracion[] = ["openai", "ycloud", "zernio", "shopify", "swayp", "flujos", "shalom"];
+export const INTEGRACIONES: Integracion[] = ["openai", "ycloud", "zernio", "shopify", "swayp", "flujos", "shalom", "sms"];
 
 export type Campo = {
   clave: string;
@@ -390,6 +390,36 @@ export const DEFINICIONES: Record<Integracion, DefinicionDeIntegracion> = {
         requerido: false,
         env: "SHALOM_PRO_CLAVE",
         porDefecto: "1126",
+      },
+    ],
+  },
+  sms: {
+    integracion: "sms",
+    nombre: "SMS masivo (SMS Gateway for Android)",
+    descripcion:
+      "Manda SMS desde Pedidos (por ejemplo a los EN TRÁNSITO o EN OFICINA) con el chip de tu celular. El celular los envía de a uno, con la pausa que configures en la app.",
+    pasos: [
+      {
+        texto: "En el celular de la empresa, abre la app SMS Gateway for Android y, en HOME, activa Cloud server (Local server puede quedar apagado).",
+      },
+      { texto: "Copia el Username que muestra la app y pégalo acá.", con: "usuario" },
+      { texto: "Copia el Password que muestra la app y pégalo acá.", con: "clave" },
+      { texto: "Guarda.", con: "guardar" },
+      {
+        texto: "En la app, en SETTINGS → Messages, pon la pausa entre mensajes (por ejemplo, de 240 a 300 segundos para que sea al azar entre 4 y 5 minutos). Deja el celular con internet, cargando y sin ahorro de batería para la app.",
+      },
+    ],
+    campos: [
+      { clave: "usuario", etiqueta: "Username", secreto: false, requerido: true, env: "SMS_GATE_USUARIO" },
+      { clave: "clave", etiqueta: "Password", secreto: true, requerido: true, env: "SMS_GATE_CLAVE" },
+      {
+        clave: "base_url",
+        etiqueta: "URL de la API",
+        secreto: false,
+        requerido: false,
+        env: "SMS_GATE_URL",
+        porDefecto: "https://api.sms-gate.app/3rdparty/v1",
+        formato: "url",
       },
     ],
   },
