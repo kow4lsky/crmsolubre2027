@@ -13,7 +13,6 @@ import {
   Search,
   ShoppingBag,
   Truck,
-  Trash2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -43,7 +42,6 @@ import {
   ETIQUETA_COLUMNAS,
   OPCIONES,
   PEDIDOS_POR_PAGINA,
-  SMS_COLUMNAS,
   aCsvExcel,
   aTabulado,
   armarReporte,
@@ -52,7 +50,6 @@ import {
   filaDespachoLima,
   filaDespachoProvincia,
   filaEtiqueta,
-  filaSms,
   filtroOrDeEstado,
   OPCIONES_FILTRO_ESTADO,
   pideContacto,
@@ -332,12 +329,6 @@ export function PedidosPanel({
     });
   };
 
-  const exportarSms = () => {
-    const filas = [SMS_COLUMNAS, ...seleccionados.map(filaSms)];
-    descargar(`SMS_pedidos_${new Date().toISOString().slice(0, 10)}.csv`, aCsvExcel(filas));
-    onNotice(`${seleccionados.length} pedido(s) exportados para SMS.`);
-  };
-
   const borrar = async () => {
     const ids = seleccionados.map((p) => p.id);
     const { error: falla } = await supabase.from("pedidos").delete().in("id", ids);
@@ -487,24 +478,14 @@ export function PedidosPanel({
           <b>{seleccion.size}</b> seleccionado(s)
         </span>
         <button type="button" disabled={!seleccion.size} onClick={() => setSeleccion(new Map())} className={BOTON_SECUNDARIO}>
-          Limpiar selección
+          🧹 Limpiar selección
         </button>
-        {puedeReporte && (
-          <button type="button" disabled={!seleccion.size} onClick={() => setVerReporte(true)} className={BOTON_SECUNDARIO}>
-            Generar reporte
-          </button>
-        )}
         {esAdmin && (
           <button type="button" disabled={!seleccion.size} onClick={() => setVerEtiqueta(true)} className={BOTON_SECUNDARIO}>
-            Generar etiqueta
+            🏷️ Generar etiqueta
           </button>
         )}
-        {/* Asesores: Limpiar selección, los dos despachos y Enviar a Swayp. */}
-        {puedeReporte && (
-          <button type="button" disabled={!seleccion.size} onClick={exportarSms} className={BOTON_SECUNDARIO}>
-            SMS (Excel)
-          </button>
-        )}
+        {/* Asesores: Limpiar selección y Enviar a Swayp. */}
         {puedeReporte && (
           <button
             type="button"
@@ -515,23 +496,17 @@ export function PedidosPanel({
             }}
             className={BOTON_SECUNDARIO}
           >
-            Enviar SMS
+            💬 Enviar SMS
           </button>
         )}
-        <button type="button" disabled={!seleccion.size} onClick={() => setDespacho("lima")} className={BOTON_SECUNDARIO}>
-          Despacho Lima
-        </button>
-        <button type="button" disabled={!seleccion.size} onClick={() => setDespacho("provincia")} className={BOTON_SECUNDARIO}>
-          Despacho Provincia
-        </button>
         {(puedeReporte || rolVenta === "asesor") && (
           <button type="button" disabled={!seleccion.size} onClick={() => setVerSwayp(true)} className={BOTON_SECUNDARIO}>
-            Enviar a Swayp
+            🛵 Enviar a Swayp
           </button>
         )}
         {puedeReporte && (
           <button type="button" disabled={!seleccion.size} onClick={() => setVerShalom(true)} className={BOTON_SECUNDARIO}>
-            Archivo para Shalom
+            📦 Archivo para Shalom
           </button>
         )}
         {puedeReporte && (
@@ -542,12 +517,12 @@ export function PedidosPanel({
             className={BOTON_SECUNDARIO}
             title="Si los envíos se eliminaron en Shalom (por tiempo), los vuelve a CONFIRMADO sin tracking para registrarlos de nuevo"
           >
-            {anulandoShalom ? "Anulando…" : "Anular registro Shalom"}
+            {anulandoShalom ? "Anulando…" : "↩️ Anular registro Shalom"}
           </button>
         )}
         {puedeReporte && (
           <button type="button" disabled={!seleccion.size} onClick={() => setVerOlva(true)} className={BOTON_SECUNDARIO}>
-            Archivo para Olva
+            🚚 Archivo para Olva
           </button>
         )}
         {esAdmin && (
@@ -557,7 +532,7 @@ export function PedidosPanel({
             onClick={() => setConfirmarBorrado(true)}
             className={`${BOTON_SECUNDARIO} text-red-700 dark:text-red-300`}
           >
-            <Trash2 className="size-4" /> Eliminar
+            🗑️ Eliminar
           </button>
         )}
       </div>
@@ -782,7 +757,7 @@ export function PedidosPanel({
               onClick={borrar}
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-500"
             >
-              <Trash2 className="size-4" /> Eliminar
+              🗑️ Eliminar
             </button>
           </div>
         </Modal>
