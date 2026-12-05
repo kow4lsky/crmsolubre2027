@@ -119,39 +119,3 @@ export async function uploadVoiceNote(input: Subida): Promise<UploadResult> {
 export async function uploadChatMedia(input: Subida): Promise<UploadResult> {
   return subir(BUCKET_ADJUNTOS, input, "el archivo");
 }
-
-/* ------------------------------------------------- comprobantes de pago */
-
-/**
- * Las capturas de los comprobantes de pago. A diferencia de los adjuntos del
- * chat, este bucket es PRIVADO: tienen datos bancarios y nadie de afuera tiene
- * que abrirlas. Se ven con un enlace firmado que vence en una hora.
- */
-const BUCKET_COMPROBANTES = "comprobantes-de-pago";
-const MAX_COMPROBANTE_BYTES = 8 * 1024 * 1024;
-let comprobantesListo = false;
-
-export async function subirComprobante(input: Subida): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
-  if (input.bytes.byteLength === 0) return { ok: false, error: "La captura llegó vacía." };
-  if (input.bytes.byteLength > MAX_COMPROBANTE_BYTES) return { ok: false, error: "La captura pesa demasiado (máximo 8 MB)." };
-  const admin = getSupabaseAdmin();
-  if (!comprobantesListo) {
-    const { error } = await admin.storage.createBucket(BUCKET_COMPROBANTES, { public: false, fileSizeLimit: MAX_COMPROBANTE_BYTES });
-    if (error && !/exist/i.test(error.message)) return { ok: false, error: `No se pudo preparar el almacenamiento: ${error.message}` };
-    comprobantesListo = true;
-  }
-  const path = `${input.workspaceId}/${crypto.randomUUID()}.${input.extension}`;
-  const { error } = await admin.storage.from(BUCKET_COMPROBANTES).upload(path, input.bytes, { contentType: input.contentType, upsert: false });
-  if (error) return { ok: false, error: `No se pudo guardar la captura: ${error.message}` };
-  return { ok: true, path };
-}
-
-/** Enlaces para ver las capturas, válidos por una hora. */
-export async function enlacesDeComprobantes(paths: string[]): Promise<Record<string, string>> {
-  const unicos = [...new Set(paths.filter(Boolean))];
-  if (unicos.length === 0) return {};
-  const { data } = await getSupabaseAdmin().storage.from(BUCKET_COMPROBANTES).createSignedUrls(unicos, 3600);
-  const enlaces: Record<string, string> = {};
-  for (const fila of data ?? []) if (fila.path && fila.signedUrl) enlaces[fila.path] = fila.signedUrl;
-  return enlaces;
-}

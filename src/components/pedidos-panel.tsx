@@ -28,6 +28,7 @@ import { CuadroDeContacto } from "@/components/contacto-pedido";
 import { GuiasSwayp } from "@/components/guias-swayp";
 import { leerLoteSms, SmsMasivo, type LoteGuardado } from "@/components/sms-masivo";
 import { IndicadoresPedidos } from "@/components/indicadores-pedidos";
+import { VerificarPago } from "@/components/pagos";
 import { PedidoForm } from "@/components/pedido-form";
 import { BOTON_SECUNDARIO, EstadoChip, EstadoUnico, descargar } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
@@ -115,6 +116,7 @@ export function PedidosPanel({
   const [filtros, setFiltros] = useState<Filtros>(FILTROS_VACIOS);
   const [texto, setTexto] = useState("");
   const [pagina, setPagina] = useState(0);
+  const [verificandoPago, setVerificandoPago] = useState(false);
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [total, setTotal] = useState(0);
   const [cargando, setCargando] = useState(true);
@@ -366,6 +368,15 @@ export function PedidosPanel({
         <button type="button" onClick={recargar} className={`${BOTON_SECUNDARIO} h-11`} title="Actualizar">
           <RefreshCw className={`size-4 ${cargando ? "animate-spin" : ""}`} />
           <span className="hidden sm:inline">Actualizar</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setVerificandoPago(true)}
+          className={`${BOTON_SECUNDARIO} h-11`}
+          title="Pon el N° de operación de un Yape, Plin o transferencia y mira si ya se registró"
+        >
+          <span aria-hidden>🔎</span>
+          <span className="hidden sm:inline">Verificar pago</span>
         </button>
         {puedeReporte && (
           <button
@@ -683,6 +694,9 @@ export function PedidosPanel({
       )}
 
       {verOlva && <EnvioOlva pedidos={seleccionados} onClose={() => setVerOlva(false)} onNotice={onNotice} />}
+      {verificandoPago && (
+        <VerificarPago puedeRevisar={puedeReporte} timezone={timezone} onClose={() => setVerificandoPago(false)} />
+      )}
       {sms && (
         <SmsMasivo
           key={sms.vez}
