@@ -43,6 +43,11 @@ export type MensajeEntrante = {
   /** Id único del mensaje. Es lo que hace idempotente el reintento del webhook. */
   mensajeId: string;
   direccion: "incoming" | "outgoing";
+  /**
+   * Del historial que se trae una sola vez al conectar el número: se guarda
+   * con su fecha, sin avisar, sin sumar no leídos y sin que conteste la IA.
+   */
+  historico?: boolean;
   texto: string | null;
   /** `url` puede faltar: hay proveedores que avisan del adjunto sin darlo. */
   adjunto: { type: string; url: string | null } | null;
@@ -101,12 +106,14 @@ export async function procesarEntrante(
   // unique (workspace_id, zernio_chat_id).
   const { data: existing } = await supabase
     .from("conversations")
-    .select("id, contact_id, unread_count")
+    .select("id, contact_id, unread_count, updated_at")
     .eq("workspace_id", workspaceId)
     .eq("zernio_chat_id", entrante.chatId)
     .maybeSingle();
 
-  const incoming = entrante.direccion === "incoming";
+  // Lo viejo se guarda como lo que sale: no avisa, no suma no leídos, no despierta a la IA.
+  const incoming = entrante.direccion === "incoming" && !entrante.historico;
+  const deContacto = entrante.direccion === "incoming";
 
   let conversationId: string;
   // Se guarda aparte del `if` para que la IA sepa a quién le está contestando.
@@ -118,7 +125,10 @@ export async function procesarEntrante(
     await supabase
       .from("conversations")
       .update({
-        updated_at: new Date().toISOString(),
+        // Un mensaje del historial no sube el chat arriba de todo: sólo si es más nuevo.
+        updated_at: entrante.historico
+          ? new Date(Math.max(new Date(existing.updated_at ?? 0).getTime() || 0, new Date(entrante.enviadoEl).getTime() || 0)).toISOString()
+          : new Date().toISOString(),
         unread_count: incoming ? (existing.unread_count ?? 0) + 1 : existing.unread_count ?? 0,
         // Rellena la cuenta en los chats creados antes de que existiera la
         // columna: sin esto no se puede responder desde el CRM.
@@ -145,6 +155,7 @@ export async function procesarEntrante(
         zernio_account_id: entrante.cuenta.id,
         provider: entrante.provider,
         unread_count: incoming ? 1 : 0,
+        ...(entrante.historico ? { updated_at: entrante.enviadoEl } : {}),
       })
       .select("id")
       .single();
@@ -231,7 +242,7 @@ export async function procesarEntrante(
     .upsert(
       {
         conversation_id: conversationId,
-        sender_type: incoming ? "contact" : "user",
+        sender_type: deContacto ? "contact" : "user",
         content: contenidoDelMensaje(entrante.texto, adjunto?.type),
         media_url: adjunto?.url ?? null,
         zernio_message_id: entrante.mensajeId,
