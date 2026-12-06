@@ -400,3 +400,67 @@ test("una imagen sigue siendo un adjunto", () => {
   assert.equal(entrante.adjunto?.type, "image");
   assert.equal(entrante.adjunto?.url, "https://example.com/foto.jpg");
 });
+
+/* ------------------------------------------------- app del celular (coexistencia) */
+
+test("lo que la empresa contesta desde la app queda como saliente, en el chat del cliente", async () => {
+  const { aMensajeDeLaApp } = await import("../src/lib/ycloud.ts");
+  const m = aMensajeDeLaApp({
+    id: "evt_1",
+    type: "whatsapp.smb.message.echoes",
+    createTime: "2026-12-06T15:00:01.000Z",
+    whatsappMessage: {
+      id: "MID",
+      wamid: "wamid.ECO",
+      from: "+51963280688",
+      to: "+51999888777",
+      type: "text",
+      text: { body: "Su pedido ya llegó" },
+      createTime: "2026-12-06T15:00:00.000Z",
+      sendTime: "2026-12-06T15:00:00.000Z",
+      toUserId: "US.1",
+    },
+  });
+  assert.ok(m);
+  assert.equal(m.direccion, "outgoing");
+  assert.equal(m.chatId, "+51999888777");
+  assert.equal(m.cuenta.id, "+51963280688");
+  assert.equal(m.mensajeId, "wamid.ECO");
+  assert.equal(m.texto, "Su pedido ya llegó");
+  assert.equal(m.historico, false);
+  assert.equal(m.remitente.telefono, "+51999888777");
+});
+
+test("el historial entra con su fecha y marcado como histórico", async () => {
+  const { aMensajeDeLaApp } = await import("../src/lib/ycloud.ts");
+  const entrante = aMensajeDeLaApp({
+    id: "evt_2",
+    type: "whatsapp.smb.history",
+    phase: 1,
+    progress: 40,
+    whatsappInboundMessage: {
+      wamid: "wamid.VIEJO",
+      from: "+51999888777",
+      to: "+51963280688",
+      customerProfile: { name: "Joe" },
+      sendTime: "2026-08-01T12:00:00.000Z",
+      type: "text",
+      text: { body: "¿Ya llegó mi pedido?" },
+    },
+  });
+  assert.ok(entrante);
+  assert.equal(entrante.direccion, "incoming");
+  assert.equal(entrante.historico, true);
+  assert.equal(entrante.enviadoEl, "2026-08-01T12:00:00.000Z");
+  assert.equal(entrante.remitente.nombre, "Joe");
+
+  const saliente = aMensajeDeLaApp({
+    type: "whatsapp.smb.history",
+    whatsappMessage: { wamid: "wamid.V2", from: "+51963280688", to: "+51999888777", type: "text", text: { body: "Sí" }, sendTime: "2026-08-01T12:05:00.000Z" },
+  });
+  assert.equal(saliente?.direccion, "outgoing");
+  assert.equal(saliente?.historico, true);
+
+  // El aviso de avance no trae mensaje.
+  assert.equal(aMensajeDeLaApp({ type: "whatsapp.smb.history", phase: 1, progress: 73 }), null);
+});

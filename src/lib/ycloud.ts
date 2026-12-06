@@ -30,11 +30,26 @@ export const EVENTO_ENTRANTE = "whatsapp.inbound_message.received";
 
 type Media = { id?: string; link?: string; caption?: string; voice?: boolean };
 
+/**
+ * Coexistencia con la app WhatsApp Business: el número sigue en el celular y
+ * YCloud manda copia de lo que se escribe desde ahí (`echoes`/`created`) y,
+ * una sola vez al conectar, hasta seis meses de historial (`history`).
+ */
+export const EVENTOS_DE_LA_APP = ["whatsapp.smb.message.echoes", "whatsapp.smb.message.created"];
+export const EVENTO_HISTORIAL = "whatsapp.smb.history";
+
+type MensajeDeWhatsapp = NonNullable<YCloudInboundEvent["whatsappInboundMessage"]>;
+
 export type YCloudInboundEvent = {
   id?: string;
   type?: string;
   apiVersion?: string;
   createTime?: string;
+  /** Sólo en el historial: en qué tramo va y cuánto lleva (0 a 100). */
+  phase?: number;
+  progress?: number;
+  /** Lo que mandó la empresa (desde la app del celular). */
+  whatsappMessage?: Omit<MensajeDeWhatsapp, "fromUserId"> & { toUserId?: string; status?: string; createTime?: string };
   whatsappInboundMessage?: {
     id?: string;
     wamid?: string;
@@ -121,12 +136,38 @@ function textoDeRespuesta(mensaje: {
 export function aMensajeEntrante(evento: YCloudInboundEvent): MensajeEntrante | null {
   const mensaje = evento.whatsappInboundMessage;
   if (!mensaje) return null;
+  return deMensaje(mensaje, evento.createTime, "incoming");
+}
+
+/**
+ * Los eventos de la app del celular: lo que la empresa contestó desde ahí y el
+ * historial. Todo se guarda en el chat; nada despierta a la IA ni avisa.
+ */
+export function aMensajeDeLaApp(evento: YCloudInboundEvent): MensajeEntrante | null {
+  const historico = evento.type === EVENTO_HISTORIAL;
+  if (evento.whatsappInboundMessage) {
+    const entrante = deMensaje(evento.whatsappInboundMessage, evento.createTime, "incoming");
+    return entrante && { ...entrante, historico };
+  }
+  if (evento.whatsappMessage) {
+    const saliente = deMensaje(evento.whatsappMessage, evento.whatsappMessage.createTime ?? evento.createTime, "outgoing");
+    return saliente && { ...saliente, historico };
+  }
+  return null;
+}
+
+function deMensaje(
+  mensaje: MensajeDeWhatsapp & { toUserId?: string },
+  creado: string | undefined,
+  direccion: "incoming" | "outgoing",
+): MensajeEntrante | null {
 
   // `from` y `to` son la conversación entera: WhatsApp no tiene un id de chat
   // aparte, la charla es el par de números. `from` alcanza porque `to` siempre
   // es nuestro número, que ya viaja como cuenta.
-  const de = mensaje.from?.trim();
-  const para = mensaje.to?.trim();
+  // En lo que sale, el cliente es `to` y nuestro número es `from`.
+  const de = (direccion === "incoming" ? mensaje.from : mensaje.to)?.trim();
+  const para = (direccion === "incoming" ? mensaje.to : mensaje.from)?.trim();
   const id = mensaje.wamid || mensaje.id;
   if (!de || !para || !id) return null;
 
@@ -145,13 +186,12 @@ export function aMensajeEntrante(evento: YCloudInboundEvent): MensajeEntrante | 
     cuenta: { id: para, plataforma: "whatsapp", usuario: para },
     chatId: de,
     mensajeId: id,
-    // El evento existe únicamente para lo que entra; lo que sale tiene el suyo.
-    direccion: "incoming",
+    direccion,
     texto: mensaje.text?.body ?? respuesta ?? media?.caption ?? null,
     adjunto: tipoAdjunto ? { type: tipoAdjunto, url: media?.link ?? null } : null,
-    enviadoEl: mensaje.sendTime ?? evento.createTime ?? new Date().toISOString(),
+    enviadoEl: mensaje.sendTime ?? creado ?? new Date().toISOString(),
     remitente: {
-      externalId: mensaje.fromUserId,
+      externalId: direccion === "incoming" ? mensaje.fromUserId : mensaje.toUserId,
       nombre: mensaje.customerProfile?.name,
       telefono: de,
     },

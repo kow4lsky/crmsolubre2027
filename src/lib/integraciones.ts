@@ -101,7 +101,7 @@ export const DEFINICIONES: Record<Integracion, DefinicionDeIntegracion> = {
     pasos: [
       { texto: "Copia la API key de tu cuenta de YCloud y pégala acá.", con: "api_key" },
       {
-        texto: "En YCloud, crea un webhook con esta URL y el evento whatsapp.inbound_message.received.",
+        texto: "En YCloud, crea un webhook con esta URL y los eventos whatsapp.inbound_message.received, whatsapp.smb.message.echoes y whatsapp.smb.history (los dos últimos traen lo que contestas desde la app del celular y el historial, si el número está en modo coexistencia).",
         con: "url",
       },
       {

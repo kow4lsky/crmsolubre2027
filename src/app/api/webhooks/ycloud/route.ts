@@ -4,8 +4,11 @@ import { procesarEntrante } from "@/lib/entrante";
 import { credenciales, estaConfigurada } from "@/lib/integraciones-server";
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
 import {
+  aMensajeDeLaApp,
   aMensajeEntrante,
   EVENTO_ENTRANTE,
+  EVENTO_HISTORIAL,
+  EVENTOS_DE_LA_APP,
   leerFirmaYcloud,
   verificarFirmaYcloud,
   type YCloudInboundEvent,
@@ -89,12 +92,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 
-  // YCloud manda también estados de entrega y eventos de plantillas: se
-  // descartan con 200 para que no los reintente.
-  if (evento.type !== EVENTO_ENTRANTE) return ignored(`evento ${evento.type}`);
+  // Lo que entra, lo que se contestó desde la app del celular y el historial
+  // que se trae al conectar el número. Lo demás (estados de entrega, plantillas)
+  // se descarta con 200 para que YCloud no lo reintente.
+  const tipo = evento.type ?? "";
+  const deLaApp = tipo === EVENTO_HISTORIAL || EVENTOS_DE_LA_APP.includes(tipo);
+  if (tipo !== EVENTO_ENTRANTE && !deLaApp) return ignored(`evento ${tipo}`);
 
-  const entrante = aMensajeEntrante(evento);
-  if (!entrante) return ignored("el evento no trae un mensaje procesable");
+  if (tipo === EVENTO_HISTORIAL) console.log("[ycloud] historial", { tramo: evento.phase, avance: evento.progress });
+  const entrante = deLaApp ? aMensajeDeLaApp(evento) : aMensajeEntrante(evento);
+  if (!entrante) return ignored(tipo === EVENTO_HISTORIAL ? "aviso de avance del historial" : "el evento no trae un mensaje procesable");
 
   let supabase: ReturnType<typeof getSupabaseAdmin>;
   try {
