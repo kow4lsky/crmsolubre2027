@@ -4688,3 +4688,262 @@ export async function estadoDeLoteSms(lote: string): Promise<{ ok: true; filas: 
     filas: filas.map((f) => ({ codigo: String(f.pedido_codigo ?? ""), celular: String(f.celular), estado: String(f.estado), detalle: f.detalle ? String(f.detalle) : null })),
   };
 }
+
+/* -------------------------------------------------------------------- pagos */
+
+/** Un pago y, si entró a la cuenta, el aviso del celular con el que se cruzó. */
+export type PagoConAviso = import("@/lib/pagos").Pago & { aviso: string | null };
+
+async function conAvisos(pagos: import("@/lib/pagos").Pago[]): Promise<PagoConAviso[]> {
+  if (!pagos.length) return [];
+  const { COLUMNAS_RECIBIDO, describirAviso } = await import("@/lib/pagos");
+  const { data } = await getSupabaseAdmin()
+    .from("pagos_recibidos")
+    .select(COLUMNAS_RECIBIDO)
+    .in(
+      "pago_id",
+      pagos.map((p) => p.id),
+    );
+  const avisos = new Map(((data ?? []) as import("@/lib/pagos").PagoRecibido[]).map((a) => [a.pago_id, describirAviso(a)]));
+  return pagos.map((p) => ({ ...p, monto: Number(p.monto), aviso: avisos.get(p.id) ?? null }));
+}
+
+async function pagoPorOperacion(workspaceId: string, numero: string) {
+  const { COLUMNAS_PAGO, normalizarOperacion } = await import("@/lib/pagos");
+  const norm = normalizarOperacion(numero);
+  if (norm.length < 3) return null;
+  const { data } = await getSupabaseAdmin()
+    .from("pedido_pagos")
+    .select(COLUMNAS_PAGO)
+    .eq("workspace_id", workspaceId)
+    .eq("numero_norm", norm)
+    .maybeSingle();
+  return (data as import("@/lib/pagos").Pago | null) ?? null;
+}
+
+const MIMES_IMAGEN = ["image/jpeg", "image/png", "image/webp"];
+
+/**
+ * Lee la captura con la IA y avisa si ese número ya se registró. La imagen no
+ * se guarda en ningún lado: sólo quedan los datos que se registren.
+ */
+export async function leerComprobante(
+  base64: string,
+  mime: string,
+): Promise<{ ok: true; datos: import("@/lib/pagos").DatosDeComprobante; duplicado: string | null } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!MIMES_IMAGEN.includes(mime)) return { ok: false, error: "La captura tiene que ser una imagen (JPG, PNG o WEBP)." };
+  if (!base64 || base64.length > 11_000_000) return { ok: false, error: "La captura pesa demasiado." };
+  const { leerComprobanteConIA } = await import("@/lib/openai-server");
+  const r = await leerComprobanteConIA(base64, mime);
+  if (!r.ok) return { ok: false, error: `No se pudo leer la captura: ${r.error}` };
+  const { leerDatosDeComprobante, mensajeDeDuplicado } = await import("@/lib/pagos");
+  const datos = leerDatosDeComprobante(r.datos);
+  const previo = datos.numero_operacion ? await pagoPorOperacion(scope.workspaceId, datos.numero_operacion) : null;
+  return { ok: true, datos, duplicado: previo ? mensajeDeDuplicado(previo) : null };
+}
+
+export async function registrarPago(input: {
+  pedidoId: string;
+  metodo: string;
+  numero: string;
+  monto: number;
+  fechaPago: string | null;
+  titular: string;
+  destinatario: string;
+  nota: string;
+}): Promise<{ ok: true; verificado: boolean } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { esMetodoPago, mensajeDeDuplicado, normalizarOperacion } = await import("@/lib/pagos");
+  if (!esMetodoPago(input.metodo)) return { ok: false, error: "Elige el medio de pago." };
+  const numero = String(input.numero ?? "").trim().slice(0, 40);
+  if (normalizarOperacion(numero).length < 3) return { ok: false, error: "Escribe el N° de operación del comprobante." };
+  const monto = Math.round(Number(input.monto) * 100) / 100;
+  if (!Number.isFinite(monto) || monto <= 0) return { ok: false, error: "Escribe el monto pagado." };
+
+  // Con la sesión de la persona: sólo un pedido que ella puede ver.
+  const { data: pedido } = await scope.supabase
+    .from("pedidos")
+    .select("id, codigo, cliente")
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", input.pedidoId)
+    .maybeSingle();
+  if (!pedido) return { ok: false, error: "No se encontró el pedido." };
+
+  const previo = await pagoPorOperacion(scope.workspaceId, numero);
+  if (previo) return { ok: false, error: mensajeDeDuplicado(previo) };
+
+  const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+  const usuario = typeof alias === "string" && alias ? alias : null;
+  const fecha = input.fechaPago && !Number.isNaN(new Date(input.fechaPago).getTime()) ? new Date(input.fechaPago).toISOString() : null;
+  const admin = getSupabaseAdmin();
+  const { data: nuevo, error } = await admin
+    .from("pedido_pagos")
+    .insert({
+      workspace_id: scope.workspaceId,
+      pedido_id: pedido.id,
+      pedido_codigo: pedido.codigo,
+      cliente: pedido.cliente,
+      metodo: input.metodo,
+      numero_operacion: numero,
+      monto,
+      fecha_pago: fecha,
+      titular: String(input.titular ?? "").trim().slice(0, 120) || null,
+      destinatario: String(input.destinatario ?? "").trim().slice(0, 120) || null,
+      nota: String(input.nota ?? "").trim().slice(0, 300) || null,
+      usuario_id: scope.userId,
+      usuario,
+    })
+    .select("id")
+    .single();
+  if (error) {
+    // Dos personas registrando el mismo número a la vez: lo frena el índice único.
+    if (error.code === "23505") {
+      const ya = await pagoPorOperacion(scope.workspaceId, numero);
+      return { ok: false, error: ya ? mensajeDeDuplicado(ya) : "Ese N° de operación ya está registrado." };
+    }
+    if (/pedido_pagos/.test(error.message)) return { ok: false, error: "Falta correr el SQL de pagos (202612230001_pagos.sql) en Supabase." };
+    return { ok: false, error: error.message };
+  }
+  await admin.from("pedido_historial").insert({
+    pedido_id: pedido.id,
+    workspace_id: scope.workspaceId,
+    usuario_id: scope.userId,
+    usuario,
+    accion: "PAGO",
+    detalle: `Pago registrado: ${input.metodo} N° ${numero} por S/ ${monto.toFixed(2)}.`,
+  });
+
+  // ¿Ya avisó el celular que entró?
+  const { cruzarPagos } = await import("@/lib/pagos-server");
+  await cruzarPagos(admin, scope.workspaceId).catch(() => 0);
+  const { data: estado } = await admin.from("pedido_pagos").select("estado").eq("id", nuevo.id).maybeSingle();
+  return { ok: true, verificado: estado?.estado === "VERIFICADO" };
+}
+
+export async function pagosDelPedido(pedidoId: string): Promise<{ ok: true; pagos: PagoConAviso[] } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { COLUMNAS_PAGO } = await import("@/lib/pagos");
+  const { data, error } = await scope.supabase
+    .from("pedido_pagos")
+    .select(COLUMNAS_PAGO)
+    .eq("workspace_id", scope.workspaceId)
+    .eq("pedido_id", pedidoId)
+    .order("created_at", { ascending: true });
+  if (error) return { ok: false, error: /pedido_pagos/.test(error.message) ? "Falta correr el SQL de pagos en Supabase." : error.message };
+  return { ok: true, pagos: await conAvisos((data ?? []) as import("@/lib/pagos").Pago[]) };
+}
+
+/** "Verificar pago": cualquiera del equipo, por N° de operación. */
+export async function verificarOperacion(numero: string): Promise<{ ok: true; pago: PagoConAviso | null } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  const { normalizarOperacion } = await import("@/lib/pagos");
+  if (normalizarOperacion(numero).length < 3) return { ok: false, error: "Escribe el N° de operación." };
+  const pago = await pagoPorOperacion(scope.workspaceId, numero);
+  return { ok: true, pago: pago ? (await conAvisos([pago]))[0] : null };
+}
+
+/** Para el admin y el encargado: pagos por revisar y avisos que no calzaron con ningún pago. */
+export async function revisionDePagos(): Promise<
+  | { ok: true; porRevisar: PagoConAviso[]; sinPedido: import("@/lib/pagos").PagoRecibido[] }
+  | { ok: false; error: string }
+> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado revisan pagos." };
+  const { COLUMNAS_PAGO, COLUMNAS_RECIBIDO } = await import("@/lib/pagos");
+  const admin = getSupabaseAdmin();
+  const [pagos, avisos] = await Promise.all([
+    admin
+      .from("pedido_pagos")
+      .select(COLUMNAS_PAGO)
+      .eq("workspace_id", scope.workspaceId)
+      .eq("estado", "PENDIENTE")
+      .order("created_at", { ascending: false })
+      .limit(100),
+    admin
+      .from("pagos_recibidos")
+      .select(COLUMNAS_RECIBIDO)
+      .eq("workspace_id", scope.workspaceId)
+      .is("pago_id", null)
+      .gte("recibido_at", new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString())
+      .order("recibido_at", { ascending: false })
+      .limit(100),
+  ]);
+  if (pagos.error) return { ok: false, error: /pedido_pagos/.test(pagos.error.message) ? "Falta correr el SQL de pagos en Supabase." : pagos.error.message };
+  return {
+    ok: true,
+    porRevisar: await conAvisos((pagos.data ?? []) as import("@/lib/pagos").Pago[]),
+    sinPedido: ((avisos.data ?? []) as import("@/lib/pagos").PagoRecibido[]).map((a) => ({ ...a, monto: Number(a.monto) })),
+  };
+}
+
+/** El administrador o el encargado lo marca como visto en el banco, o lo rechaza. */
+export async function revisarPago(id: string, estado: "VERIFICADO" | "RECHAZADO" | "PENDIENTE", nota = ""): Promise<{ ok: true } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado revisan pagos." };
+  if (!["VERIFICADO", "RECHAZADO", "PENDIENTE"].includes(estado)) return { ok: false, error: "Estado inválido." };
+  const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+  const usuario = typeof alias === "string" && alias ? alias : null;
+  const admin = getSupabaseAdmin();
+  const cambios: Record<string, unknown> = {
+    estado,
+    revisado_por: estado === "PENDIENTE" ? null : usuario,
+    revisado_at: estado === "PENDIENTE" ? null : new Date().toISOString(),
+  };
+  if (nota.trim()) cambios.nota = nota.trim().slice(0, 300);
+  const { data, error } = await admin
+    .from("pedido_pagos")
+    .update(cambios)
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", id)
+    .select("pedido_id, numero_operacion, monto")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  // Rechazado: el aviso que tenía unido vuelve a quedar libre.
+  if (estado === "RECHAZADO") await admin.from("pagos_recibidos").update({ pago_id: null }).eq("pago_id", id);
+  if (data?.pedido_id) {
+    await admin.from("pedido_historial").insert({
+      pedido_id: data.pedido_id,
+      workspace_id: scope.workspaceId,
+      usuario_id: scope.userId,
+      usuario,
+      accion: "PAGO",
+      detalle: `Pago N° ${data.numero_operacion} (S/ ${Number(data.monto).toFixed(2)}): ${estado === "VERIFICADO" ? "verificado a mano" : estado === "RECHAZADO" ? "rechazado" : "vuelve a por revisar"}${nota.trim() ? ` · ${nota.trim()}` : ""}.`,
+    });
+  }
+  return { ok: true };
+}
+
+/** Borra un pago mal cargado (sólo admin o encargado). Libera el N° de operación. */
+export async function borrarPago(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const scope = await requireWorkspace();
+  if (!scope.ok) return { ok: false, error: scope.error };
+  if (!["admin", "encargado"].includes(scope.rolVenta)) return { ok: false, error: "Solo el administrador o el encargado pueden borrar un pago." };
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from("pedido_pagos")
+    .delete()
+    .eq("workspace_id", scope.workspaceId)
+    .eq("id", id)
+    .select("pedido_id, numero_operacion, monto")
+    .maybeSingle();
+  if (error) return { ok: false, error: error.message };
+  if (data?.pedido_id) {
+    const { data: alias } = await scope.supabase.rpc("mi_alias", { ws: scope.workspaceId });
+    await admin.from("pedido_historial").insert({
+      pedido_id: data.pedido_id,
+      workspace_id: scope.workspaceId,
+      usuario_id: scope.userId,
+      usuario: typeof alias === "string" && alias ? alias : null,
+      accion: "PAGO",
+      detalle: `Pago N° ${data.numero_operacion} (S/ ${Number(data.monto).toFixed(2)}) borrado.`,
+    });
+  }
+  return { ok: true };
+}

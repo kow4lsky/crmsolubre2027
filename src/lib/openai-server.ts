@@ -498,3 +498,63 @@ export async function listChatModelsServer(): Promise<
 
   return { ok: true, models };
 }
+
+/**
+ * Lee la captura de un comprobante de pago (Yape, Plin, transferencia o
+ * depósito) y devuelve sus datos como JSON. La asesora los revisa antes de
+ * guardar: la IA puede equivocarse en un dígito.
+ */
+export async function leerComprobanteConIA(
+  base64: string,
+  mime: string,
+): Promise<{ ok: true; datos: unknown } | { ok: false; error: string }> {
+  const cred = await credenciales("openai", ["api_key"]);
+  if (!cred.ok) return cred;
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cred.valores.api_key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: VISION_MODEL,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text:
+                  "Es la captura de un comprobante de pago de Perú (Yape, Plin, transferencia o depósito bancario). " +
+                  "Devuelve SOLO un JSON con estas claves: " +
+                  '"metodo" (Yape, Plin, BCP, Interbank, Banco de la Nación, BBVA, Interbancaria u Otro), ' +
+                  '"numero_operacion" (el N° de operación o código de operación, tal cual, sin espacios), ' +
+                  '"monto" (número, en soles), "fecha" (fecha y hora tal como aparecen), ' +
+                  '"titular" (quién pagó) y "destinatario" (a quién se pagó, tal como aparece). ' +
+                  "Si un dato no se ve, deja la clave vacía. No inventes nada.",
+              },
+              { type: "image_url", image_url: { url: `data:${mime};base64,${base64}` } },
+            ],
+          },
+        ],
+        max_completion_tokens: 400,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+  } catch (error) {
+    console.error("[ia] comprobante:", error);
+    return { ok: false, error: "No se pudo conectar con OpenAI." };
+  }
+  if (!response.ok) {
+    const detalle = await response.text().catch(() => "");
+    return { ok: false, error: `OpenAI devolvió ${response.status}. ${detalle.slice(0, 200)}`.trim() };
+  }
+  const body = (await response.json().catch(() => null)) as { choices?: { message?: { content?: unknown } }[] } | null;
+  const texto = body?.choices?.[0]?.message?.content;
+  if (typeof texto !== "string") return { ok: false, error: "La IA no devolvió datos." };
+  try {
+    return { ok: true, datos: JSON.parse(texto) };
+  } catch {
+    return { ok: false, error: "La IA no devolvió un JSON válido." };
+  }
+}

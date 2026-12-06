@@ -6,6 +6,7 @@ import { Download, History, Lock, Plus, ShieldAlert, Trash2, Undo2 } from "lucid
 import { ticketShalomDePedido } from "@/app/actions";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { PagosDelPedido } from "@/components/pagos";
 import { BOTON_SECUNDARIO, EstadoChip } from "@/components/pedidos-ui";
 import { INPUT_CLASS, Modal, PRIMARY_BUTTON_CLASS } from "@/components/ui";
 import { dayKeyInZone } from "@/lib/fechas";
@@ -687,6 +688,15 @@ export function PedidoForm({
               ))}
             </dl>
           </details>
+        )}
+
+        {!nuevo && pedido && (
+          <PagosDelPedido
+            pedidoId={pedido.id}
+            montoPedido={Number(campos.monto.replace(",", ".")) || Number(pedido.monto) || 0}
+            puedeRevisar={esAdmin || rolVenta === "encargado"}
+            timezone={timezone}
+          />
         )}
 
         {!nuevo && pedidoDespachado(pedido) && (

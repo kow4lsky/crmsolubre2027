@@ -11,9 +11,9 @@
  * Módulo puro: lo usan el servidor y el panel, y lo prueba el runner de Node.
  */
 
-export type Integracion = "openai" | "ycloud" | "zernio" | "shopify" | "swayp" | "flujos" | "shalom" | "sms";
+export type Integracion = "openai" | "ycloud" | "zernio" | "shopify" | "swayp" | "flujos" | "shalom" | "sms" | "pagos";
 
-export const INTEGRACIONES: Integracion[] = ["openai", "ycloud", "zernio", "shopify", "swayp", "flujos", "shalom", "sms"];
+export const INTEGRACIONES: Integracion[] = ["openai", "ycloud", "zernio", "shopify", "swayp", "flujos", "shalom", "sms", "pagos"];
 
 export type Campo = {
   clave: string;
@@ -422,6 +422,34 @@ export const DEFINICIONES: Record<Integracion, DefinicionDeIntegracion> = {
         formato: "url",
       },
     ],
+  },
+  pagos: {
+    integracion: "pagos",
+    nombre: "Avisos de Yape (celular de la empresa)",
+    descripcion:
+      "Cada vez que al celular de la empresa le llega la notificación de un Yape (o de la app del BCP), la manda al CRM. Así los pagos que registran las asesoras se verifican solos: si el aviso llegó, la plata entró.",
+    pasos: [
+      { texto: "Toca Generar para crear la clave de los avisos.", con: "webhook_secret" },
+      { texto: "Guarda.", con: "guardar" },
+      { texto: "Copia esta URL con el botón: ya trae la clave adentro. Mándatela por WhatsApp a ti mismo para abrirla en el celular.", con: "url" },
+      {
+        texto: "En el celular Android donde está el Yape de la empresa, instala MacroDroid desde Play Store y crea una macro. Disparador: Notificación → Notificación recibida → elige Yape (y la app del BCP si quieres). Acción: Conectividad → Solicitud HTTP: método POST, pega la URL, y en el cuerpo (tipo application/json) escribe {\"app\":\"[notification_app_name]\",\"titulo\":\"[notification_title]\",\"texto\":\"[notification]\"} usando el botón ... para insertar cada dato.",
+      },
+      {
+        texto: "Dale a MacroDroid el permiso de leer notificaciones y quítale el ahorro de batería. Para probar, haz un Yape de S/ 1 a la empresa: tiene que aparecer en Pedidos → 🔎 Verificar pago → Avisos sin pedido.",
+      },
+    ],
+    campos: [
+      {
+        clave: "webhook_secret",
+        etiqueta: "Clave de los avisos",
+        secreto: true,
+        requerido: true,
+        env: "PAGOS_WEBHOOK_SECRET",
+        generable: true,
+      },
+    ],
+    webhook: { ruta: "/api/webhooks/pagos", donde: "MacroDroid" },
   },
 };
 
